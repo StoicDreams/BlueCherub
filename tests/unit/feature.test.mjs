@@ -43,7 +43,8 @@ test.describe('guide', () => {
         await signIn(page, 1);
         await openPage(page, '/studio');
         await expectSignedIn(page, 1);
-        const help = page.locator('webui-page-help');
+        // The studio's own Help bubble; the site-wide Search bubble is built on webui-page-help too.
+        const help = page.locator('webui-page-help[storage-key="bluecherub-studio-help"]');
         await expect(help).toHaveCount(1);
         await help.evaluate(el => el.open());
         await expect.poll(() => help.evaluate(el => el.isOpen())).toBe(true);
