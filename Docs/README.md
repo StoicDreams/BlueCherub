@@ -1,6 +1,6 @@
 # Blue Cherub
 
-[Version: 0.1.43](https://github.com/StoicDreams/BlueCherub)
+[Version: 0.1.44](https://github.com/StoicDreams/BlueCherub)
 
 [WebUI](https://github.com/StoicDreams/WebUI)
 
