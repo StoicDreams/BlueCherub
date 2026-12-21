@@ -57,7 +57,7 @@
     function sanitizeSvg(text) {
         const parsed = new DOMParser().parseFromString(text, 'image/svg+xml');
         const root = parsed.documentElement;
-        if (!root || root.localName !== 'svg' || parsed.querySelector('parsererror')) {
+        if (root?.localName !== 'svg' || parsed.querySelector('parsererror')) {
             throw new Error('The file is not valid SVG');
         }
         return cleanCopy(root, document);
@@ -90,7 +90,7 @@
 
     /** An element's own transform attribute, as a DOMMatrix. */
     function ownMatrix(el) {
-        const transform = el.transform && el.transform.baseVal.consolidate();
+        const transform = el.transform?.baseVal.consolidate();
         return transform ? DOMMatrix.fromMatrix(transform.matrix) : new DOMMatrix();
     }
 
@@ -285,7 +285,7 @@
                 t._updateToggle();
                 return { ok: true };
             } catch (ex) {
-                return { ok: false, error: String(ex && ex.message || ex) };
+                return { ok: false, error: String(ex?.message || ex) };
             }
         },
         _updateToggle() {
@@ -397,8 +397,8 @@
                 // The stage names the picture, so the drawing's own labels are dropped from this copy. The framework shows
                 // a tooltip for any element with an aria-label or title, and browsers show SVG <title> elements as one, so
                 // they would pop up over the drawing whenever the pointer is on it, such as while dragging a part.
-                for (const el of [svg, ...svg.querySelectorAll('*')]) ['aria-label', 'aria-labelledby', 'title'].forEach(name => el.removeAttribute(name));
-                svg.querySelectorAll('title').forEach(title => title.remove());
+                for (const el of [svg, ...svg.querySelectorAll('*')]) ['aria-label', 'aria-labelledby', 'title'].forEach(name => { el.removeAttribute(name); });
+                svg.querySelectorAll('title').forEach(title => { title.remove(); });
                 t._stage.replaceChildren(svg);
                 t.showFrame(0);
                 t.setAttribute('loaded', '');
@@ -412,7 +412,7 @@
                 if (token !== t._loadToken) return { ok: false, error: 'Replaced by a newer scene' };
                 t.setAttribute('error', '');
                 console.warn('app-cherub-player could not load', source, ex);
-                return { ok: false, error: String(ex && ex.message || ex) };
+                return { ok: false, error: String(ex?.message || ex) };
             }
             return { ok: true };
         },

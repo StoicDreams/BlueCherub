@@ -36,7 +36,7 @@
         const node = document.createElement(tag);
         for (const [key, value] of Object.entries(props)) {
             if (key === 'text') node.innerText = value;
-            else if (key === 'on') Object.entries(value).forEach(([event, handler]) => node.addEventListener(event, handler));
+            else if (key === 'on') Object.entries(value).forEach(([event, handler]) => { node.addEventListener(event, handler); });
             else if (value !== undefined && value !== null && value !== false) node.setAttribute(key, value === true ? '' : value);
         }
         node.append(...children);
@@ -45,7 +45,7 @@
 
     function svgEl(tag, attrs = {}) {
         const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-        Object.entries(attrs).forEach(([key, value]) => node.setAttribute(key, value));
+        Object.entries(attrs).forEach(([key, value]) => { node.setAttribute(key, value); });
         return node;
     }
 
@@ -91,7 +91,7 @@
         const out = [];
         for (const track of Array.isArray(tracks) ? tracks : []) {
             if (!track || !rig.parts[track.part]) {
-                if (track && track.part && dropped) dropped.add(track.part);
+                if (track?.part && dropped) dropped.add(track.part);
                 continue;
             }
             if (!keyable(rig, track.part).includes(track.property) || seen.has(`${track.part}|${track.property}`)) continue;
@@ -124,7 +124,7 @@
         }
         for (const [rawName, action] of Object.entries(source.actions || {}).slice(0, 200)) {
             const name = cleanName(rawName);
-            const length = action && parseInt(action.length);
+            const length = action && parseInt(action.length, 10);
             if (!name || !(length >= 0 && length <= MAX_FRAMES)) continue;
             const tracks = cleanTracks(action.tracks, rig).map(tr => ({ ...tr, keys: tr.keys.filter(k => k.frame <= length) })).filter(tr => tr.keys.length);
             if (tracks.length) library.actions[name] = { length, tracks };
@@ -135,11 +135,11 @@
     function cleanScene(data, rig, name) {
         if (!data || typeof data !== 'object' || data.formatVersion !== 1) throw new Error('This is not a version 1 Blue Cherub scene');
         const scene = newScene(name);
-        const fps = parseInt(data.fps);
-        const frames = parseInt(data.frameCount);
+        const fps = parseInt(data.fps, 10);
+        const frames = parseInt(data.frameCount, 10);
         if (fps >= 1 && fps <= 60) scene.fps = fps;
         if (frames >= 1 && frames <= MAX_FRAMES) scene.frameCount = frames;
-        scene.holdFrames = parseInt(data.holdFrames) === 2 ? 2 : 1;
+        scene.holdFrames = parseInt(data.holdFrames, 10) === 2 ? 2 : 1;
         const dropped = new Set();
         scene.tracks = cleanTracks(data.tracks, rig, dropped);
         scene.library = cleanLibrary(data.library, rig);
@@ -213,13 +213,13 @@
             t._redo = [];
             t._dirty = false;
             t._poseToken = 0;
-            t._slider.addEventListener('input', () => t.setFrame(parseInt(t._slider.value)));
+            t._slider.addEventListener('input', () => t.setFrame(parseInt(t._slider.value, 10)));
             // A redraw follows work in the worker, so it can come while someone is typing in another box. _typing is the
             // box holding text that has not been applied yet (change is when a box applies its text), and a redraw keeps it.
             t._typing = null;
-            [t._fps, t._length].forEach(input => input.addEventListener('input', () => { t._typing = input; }));
-            t._fps.addEventListener('change', () => { t._typing = null; t.setTiming({ fps: parseInt(t._fps.value) }); });
-            t._length.addEventListener('change', () => { t._typing = null; t.setTiming({ frameCount: parseInt(t._length.value) }); });
+            [t._fps, t._length].forEach(input => { input.addEventListener('input', () => { t._typing = input; }); });
+            t._fps.addEventListener('change', () => { t._typing = null; t.setTiming({ fps: parseInt(t._fps.value, 10) }); });
+            t._length.addEventListener('change', () => { t._typing = null; t.setTiming({ frameCount: parseInt(t._length.value, 10) }); });
             t._twos.addEventListener('change', () => t.setTiming({ holdFrames: t._twos.checked ? 2 : 1 }));
             t._openInput.addEventListener('change', () => t._openFromInput());
             t._player.addEventListener('framechange', ev => t._onPlayerFrame(ev.detail.frame));
@@ -228,7 +228,7 @@
                 const key = ev.target.closest('button[data-frame]');
                 if (key) {
                     t.selectPart(key.dataset.part);
-                    t.setFrame(parseInt(key.dataset.frame));
+                    t.setFrame(parseInt(key.dataset.frame, 10));
                 }
             });
             t.addEventListener('keydown', ev => t._keydown(ev));
@@ -357,7 +357,7 @@
         // ----- Editing -----
         selectPart(id) {
             const t = this;
-            t._part = id && t._rig && t._rig.parts[id] ? id : null;
+            t._part = id && t._rig?.parts[id] ? id : null;
             t._render();
         },
         setTool(tool) {
@@ -399,7 +399,7 @@
         /** Key one value for a part at the current frame. */
         async setValue(part, property, value) {
             const t = this;
-            if (!t._rig || !t._rig.parts[part] || !keyable(t._rig, part).includes(property) || !Number.isFinite(value)) return;
+            if (!t._rig?.parts[part] || !keyable(t._rig, part).includes(property) || !Number.isFinite(value)) return;
             if (property === 'opacity') value = Math.max(0, Math.min(1, value));
             if (property === 'swap') value = Math.max(0, Math.min(t._rig.parts[part].swaps.length - 1, Math.round(value)));
             t._checkpoint();
@@ -412,7 +412,7 @@
             const pose = t._poses[part];
             if (!pose) return;
             t._checkpoint();
-            keyable(t._rig, part).forEach(prop => t._putKey(part, prop, prop === 'swap' ? pose.swap : round(pose[prop], 4)));
+            keyable(t._rig, part).forEach(prop => { t._putKey(part, prop, prop === 'swap' ? pose.swap : round(pose[prop], 4)); });
             await t._changed();
             t._say(`Keyed ${part} at frame ${t._frame}.`);
         },
@@ -575,7 +575,7 @@
                 const governing = [...track.keys].reverse().find(k => k.frame <= from);
                 // The start and end values are keyed too, so the action plays the same wherever its keys fell.
                 const keys = [{ frame: 0, value: value(startPoses, track.property), ease: governing ? governing.ease : 'inOut' }];
-                track.keys.filter(k => k.frame > from && k.frame < to).forEach(k => keys.push({ frame: k.frame - from, value: k.value, ease: k.ease }));
+                track.keys.filter(k => k.frame > from && k.frame < to).forEach(k => { keys.push({ frame: k.frame - from, value: k.value, ease: k.ease }); });
                 keys.push({ frame: length, value: value(endPoses, track.property), ease: 'inOut' });
                 if (track.property === 'swap') keys.forEach(k => { k.ease = 'step'; });
                 tracks.push({ part: track.part, property: track.property, keys });
@@ -593,7 +593,7 @@
             const t = this;
             const action = t._scene.library.actions[name];
             if (!action) return;
-            times = Math.max(1, Math.min(50, parseInt(times) || 1));
+            times = Math.max(1, Math.min(50, parseInt(times, 10) || 1));
             let end = t._frame;
             t._checkpoint();
             for (let r = 0; r < times; r++) {
@@ -626,7 +626,7 @@
         _describeExport() {
             const t = this;
             if (typeof t._export.describe !== 'function') return;
-            const box = (t._player.svgElement && t._player.svgElement.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number);
+            const box = (t._player.svgElement?.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number);
             const aspect = box.length === 4 && box[2] > 0 && box[3] > 0 ? box[2] / box[3] : 1;
             t._export.describe({ aspect, frameCount: t._scene.frameCount, fps: t._scene.fps });
         },
@@ -651,7 +651,7 @@
                 if (!t._part) select.value = 'all';
             });
             t._form.actionTo.max = t._scene.frameCount - 1;
-            const to = parseInt(t._form.actionTo.value);
+            const to = parseInt(t._form.actionTo.value, 10);
             if (!(to >= 1) || to > t._scene.frameCount - 1) t._form.actionTo.value = Math.max(1, t._scene.frameCount - 1);
             t._form.actionFrom.max = t._scene.frameCount - 2;
         },
@@ -703,7 +703,7 @@
                 return;
             }
             const svg = t._player.svgElement;
-            const screen = svg && svg.getScreenCTM();
+            const screen = svg?.getScreenCTM();
             const pose = t._poses[part];
             if (!screen || !pose) return;
             const toRoot = screen.inverse();
@@ -719,7 +719,7 @@
             let moved = false;
             let pending = false;
             const capture = ev.target;
-            capture.setPointerCapture && capture.setPointerCapture(ev.pointerId);
+            capture.setPointerCapture?.(ev.pointerId);
             const move = e => {
                 const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(toRoot);
                 if (!moved) {
@@ -755,7 +755,7 @@
         _keydown(ev) {
             const t = this;
             const origin = ev.composedPath()[0];
-            const tag = (origin && origin.localName) || '';
+            const tag = origin?.localName || '';
             if (/^(input|select|textarea)$/.test(tag)) return;
             const key = ev.key.toLowerCase();
             const mod = ev.ctrlKey || ev.metaKey;
@@ -783,7 +783,7 @@
             switch (action) {
                 case 'download': t.downloadScene(); break;
                 case 'save-pose': t.savePose(t._form.poseName.value, t._form.poseScope.value); break;
-                case 'save-action': t.saveAction(t._form.actionName.value, parseInt(t._form.actionFrom.value), parseInt(t._form.actionTo.value), t._form.actionScope.value); break;
+                case 'save-action': t.saveAction(t._form.actionName.value, parseInt(t._form.actionFrom.value, 10), parseInt(t._form.actionTo.value, 10), t._form.actionScope.value); break;
                 case 'play': if (t._player.playing) t.pause(); else t.play(); break;
                 case 'first': t.pause(); t.setFrame(0); break;
                 case 'last': t.pause(); t.setFrame(t._scene.frameCount - 1); break;
@@ -812,11 +812,11 @@
             t._buttons.download.disabled = !has;
             t._buttons.play.innerText = playing ? 'Pause' : 'Play';
             t._buttons.play.setAttribute('aria-pressed', playing ? 'true' : 'false');
-            t._toolButtons.forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === t._tool ? 'true' : 'false'));
+            t._toolButtons.forEach(b => { b.setAttribute('aria-pressed', b.dataset.tool === t._tool ? 'true' : 'false'); });
             if (!has) return;
             // Text being typed in a box, and not applied yet, is kept. See _typing in the constructor.
-            const typing = t._typing && t._typing.isConnected ? t._typing : null;
-            const typed = typing && typing.id && t._typingPart === t._part ? { id: typing.id, value: typing.value } : null;
+            const typing = t._typing?.isConnected ? t._typing : null;
+            const typed = typing?.id && t._typingPart === t._part ? { id: typing.id, value: typing.value } : null;
             t._typing = typing === t._fps || typing === t._length ? typing : null;
             if (typing !== t._fps) t._fps.value = t._scene.fps;
             if (typing !== t._length) t._length.value = t._scene.frameCount;
@@ -825,7 +825,7 @@
             t._slider.value = t._frame;
             t._frameText.innerText = t._frameLabel();
             // Redrawing replaces controls, so put focus back on the same one, or keyboard users lose their place.
-            const active = t.shadowRoot && t.shadowRoot.activeElement;
+            const active = t.shadowRoot?.activeElement;
             const focusKey = active && (active.dataset.focus || active.id);
             t._renderParts();
             t._renderPanel();
@@ -840,7 +840,7 @@
             t._describeExport();
             t._renderLanes();
             t._renderOverlay();
-            if (focusKey && !(t.shadowRoot.activeElement && t.shadowRoot.activeElement.isConnected)) {
+            if (focusKey && !t.shadowRoot.activeElement?.isConnected) {
                 const again = t.shadowRoot.querySelector(`[data-focus="${CSS.escape(focusKey)}"], [id="${CSS.escape(focusKey)}"]`);
                 if (again) again.focus({ preventScroll: true });
             }
@@ -888,11 +888,11 @@
             if (hasSwaps(t._rig, part)) {
                 const svg = t._player.svgElement;
                 const swapSelect = el('select', { id: 'value-swap' }, t._rig.parts[part].swaps.map((swapId, index) => {
-                    const option = svg && svg.querySelector(`[id="${CSS.escape(swapId)}"]`);
-                    const name = (option && option.getAttributeNS('http://www.inkscape.org/namespaces/inkscape', 'label')) || swapId;
+                    const option = svg?.querySelector(`[id="${CSS.escape(swapId)}"]`);
+                    const name = option?.getAttributeNS('http://www.inkscape.org/namespaces/inkscape', 'label') || swapId;
                     return el('option', { value: index, text: name, selected: pose.swap === index });
                 }));
-                swapSelect.addEventListener('change', () => t.setValue(part, 'swap', parseInt(swapSelect.value)));
+                swapSelect.addEventListener('change', () => t.setValue(part, 'swap', parseInt(swapSelect.value, 10)));
                 fields.push(el('div', { class: keyed.has('swap') ? 'field keyed wide' : 'field wide' }, [
                     el('label', { for: 'value-swap', text: keyed.has('swap') ? 'Drawing ◆' : 'Drawing' }),
                     swapSelect,

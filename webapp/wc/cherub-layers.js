@@ -47,8 +47,8 @@
             const selected = new Set(selection);
             const fragment = document.createDocumentFragment();
             let focusId = null;
-            const active = t.shadowRoot && t.shadowRoot.activeElement;
-            if (active && active.dataset) focusId = active.dataset.id;
+            const active = t.shadowRoot?.activeElement;
+            if (active?.dataset) focusId = active.dataset.id;
             let focusButton = null;
             const walk = (parent, depth) => {
                 for (const el of parent.children) {

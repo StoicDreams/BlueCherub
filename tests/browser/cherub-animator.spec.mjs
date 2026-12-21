@@ -49,7 +49,7 @@ test.describe('app-cherub-animator', () => {
         await expect(animator.locator('.frame-text')).toHaveText('Frame 0 of 47 (0.00 s)');
         await animator.getByLabel('Frame', { exact: true }).fill('24');
         await expect.poll(() => frameOf(animator)).toBe(24);
-        await expect.poll(() => animator.evaluate(el => el.poses.body && el.poses.body.y)).toBe(-8);
+        await expect.poll(() => animator.evaluate(el => el.poses.body?.y)).toBe(-8);
         await animator.locator('.parts').getByRole('button', { name: 'body' }).click();
         await expect(animator.getByLabel('Y ◆')).toHaveValue('-8');
     });

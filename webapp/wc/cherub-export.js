@@ -152,7 +152,7 @@
             if (typeof t.source !== 'function') t.source = null;
             t._go.addEventListener('click', () => t.exportScene());
             t._cancel.addEventListener('click', () => t.cancel());
-            [t._format, t._height, t._transparent].forEach(input => input.addEventListener('change', () => t._renderForm()));
+            [t._format, t._height, t._transparent].forEach(input => { input.addEventListener('change', () => t._renderForm()); });
         },
         connected() {
             this._renderForm();
@@ -164,7 +164,7 @@
         },
         _dimensions() {
             const t = this;
-            const height = parseInt(t._height.value) || 720;
+            const height = parseInt(t._height.value, 10) || 720;
             const aspect = t._info && t._info.aspect > 0 ? t._info.aspect : 1;
             // Video encoders need even sizes.
             const even = n => Math.max(2, Math.round(n / 2) * 2);
@@ -197,7 +197,7 @@
             const t = this;
             if (t._job || typeof t.source !== 'function') return null;
             const data = t.source();
-            if (!data || !data.svg || !data.rig || !data.scene) {
+            if (!data?.svg || !data.rig || !data.scene) {
                 t._say('There is no scene to export yet.');
                 return null;
             }
@@ -240,7 +240,7 @@
                 t.dispatchEvent(new CustomEvent('exported', { detail: { name, format, width, height, frames } }));
                 return name;
             } catch (ex) {
-                t._say(ex && ex.message === 'cancelled' ? 'Export cancelled.' : `Export failed: ${ex && ex.message || ex}`);
+                t._say(ex && ex.message === 'cancelled' ? 'Export cancelled.' : `Export failed: ${ex?.message || ex}`);
                 return null;
             } finally {
                 t._job = null;
@@ -286,7 +286,7 @@
             let failure = null;
             const encoder = new VideoEncoder({
                 output: (chunk, meta) => {
-                    if (meta && meta.decoderConfig && meta.decoderConfig.description) description = new Uint8Array(meta.decoderConfig.description);
+                    if (meta?.decoderConfig?.description) description = new Uint8Array(meta.decoderConfig.description);
                     const data = new Uint8Array(chunk.byteLength);
                     chunk.copyTo(data);
                     samples.push({ data, key: chunk.type === 'key', timestamp: chunk.timestamp });

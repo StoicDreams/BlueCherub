@@ -21,10 +21,10 @@ self.onmessage = async (msg) => {
 
 async function processMessage(run, data) {
     if (!run) return { ok: false, msg: 'Missing run' };
-    let proc = procs[run];
+    const proc = procs[run];
     if (typeof proc !== 'function') return { ok: false, msg: `Unknown worker process ${run}` };
     try {
-        if (proc.constructor == AsyncFunction) {
+        if (proc.constructor === AsyncFunction) {
             return { ok: true, msg: await proc(...data) };
         }
         return { ok: true, msg: proc(...data) };

@@ -44,7 +44,7 @@
             if (!t.getAttribute('video')) return;
             if (t._wantPlay && t.visible) {
                 const playing = video.play();
-                if (playing && playing.catch) playing.catch(() => { });
+                if (playing?.catch) playing.catch(() => { });
             } else {
                 video.pause();
             }

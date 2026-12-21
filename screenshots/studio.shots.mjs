@@ -10,7 +10,7 @@ import { join } from 'node:path';
 // (webapp/root_files/guide/studio-guide.md) together. See claude/bluecherub/CLAUDE.md.
 // CHERUB_SHOTS_DIR sends them somewhere else, such as a temporary folder when running these many times to check them.
 // Each worker gets its own folder there, so parallel runs never write the same file at once.
-export const STUDIO_SHOTS = process.env.CHERUB_SHOTS_DIR
+const STUDIO_SHOTS = process.env.CHERUB_SHOTS_DIR
     ? join(process.env.CHERUB_SHOTS_DIR, `worker-${process.env.TEST_WORKER_INDEX || 0}`)
     : join(ROOT_FILES, 'img', 'screenshots', 'studio');
 
@@ -117,7 +117,7 @@ async function animateSample(page, height) {
 async function shot(page, studio, name) {
     await studio.evaluate(el => {
         // The page scrolls inside the app shell's shadow DOM, so follow slots and shadow hosts up, not just parents.
-        for (let node = el; node; node = node.assignedSlot || node.parentElement || (node.getRootNode && node.getRootNode().host)) {
+        for (let node = el; node; node = node.assignedSlot || node.parentElement || (node.getRootNode?.().host)) {
             if (node.scrollTop) node.scrollTop = 0;
         }
         window.scrollTo(0, 0);

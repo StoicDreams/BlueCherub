@@ -185,7 +185,7 @@
                 problems.push(`${id} isn't in the SVG`);
                 continue;
             }
-            const pivot = Array.isArray(part && part.pivot) && part.pivot.length === 2 && part.pivot.every(Number.isFinite) ? part.pivot : [0, 0];
+            const pivot = Array.isArray(part?.pivot) && part.pivot.length === 2 && part.pivot.every(Number.isFinite) ? part.pivot : [0, 0];
             parts[id] = { pivot: [...pivot] };
             if (part && typeof part.parent === 'string') parts[id].parent = part.parent;
             if (part && Array.isArray(part.swaps)) {
@@ -204,7 +204,7 @@
         // Drop the link that closes any parent loop.
         for (const [id, part] of Object.entries(parts)) {
             const seen = new Set([id]);
-            for (let p = part.parent; p; p = parts[p] && parts[p].parent) {
+            for (let p = part.parent; p; p = parts[p]?.parent) {
                 if (seen.has(p)) {
                     problems.push(`${id} was its own ancestor`);
                     delete part.parent;
@@ -231,7 +231,7 @@
         const node = document.createElement(tag);
         for (const [key, value] of Object.entries(props)) {
             if (key === 'text') node.innerText = value;
-            else if (key === 'on') Object.entries(value).forEach(([event, handler]) => node.addEventListener(event, handler));
+            else if (key === 'on') Object.entries(value).forEach(([event, handler]) => { node.addEventListener(event, handler); });
             else if (value !== undefined && value !== null && value !== false) node.setAttribute(key, value === true ? '' : value);
         }
         node.append(...children);
@@ -240,7 +240,7 @@
 
     function svgEl(tag, attrs = {}) {
         const node = document.createElementNS(SVG_NS, tag);
-        Object.entries(attrs).forEach(([key, value]) => node.setAttribute(key, value));
+        Object.entries(attrs).forEach(([key, value]) => { node.setAttribute(key, value); });
         return node;
     }
 
@@ -509,7 +509,7 @@
             t._checkpoint();
             const group = svgEl('g', { id: uniqueId(t._svg, 'group') });
             common.insertBefore(group, anchor);
-            els.forEach(e => moveKeepingLook(e, group, null, t._svg));
+            els.forEach(e => { moveKeepingLook(e, group, null, t._svg); });
             t._selection = [group.id];
             t._update();
             t._say(`Grouped ${els.length} element${els.length === 1 ? '' : 's'} as ${group.id}.`);
@@ -529,7 +529,7 @@
             }
             t._checkpoint();
             const freed = [];
-            groups.forEach(g => freed.push(...t._unwrap(g)));
+            groups.forEach(g => { freed.push(...t._unwrap(g)); });
             t._selection = freed.filter(e => GRAPHIC.has(e.localName)).map(e => e.id);
             t._update();
             t._say(`Ungrouped ${groups.length} group${groups.length === 1 ? '' : 's'}.`);
@@ -691,7 +691,7 @@
             const t = this;
             const parts = t._rig.parts;
             const descendant = other => {
-                for (let p = parts[other].parent; p; p = parts[p] && parts[p].parent) if (p === id) return true;
+                for (let p = parts[other].parent; p; p = parts[p]?.parent) if (p === id) return true;
                 return false;
             };
             return Object.keys(parts).filter(other => other !== id && !descendant(other)).sort();
@@ -701,7 +701,7 @@
             const t = this;
             const box = rootBox(byId(t._svg, id), t._svg);
             if (!box) return [0, 0];
-            const parentId = t._rig.parts[id] && t._rig.parts[id].parent;
+            const parentId = t._rig.parts[id]?.parent;
             const parentEl = parentId && byId(t._svg, parentId);
             const parentBox = parentEl && rootBox(parentEl, t._svg);
             if (parentBox) {
@@ -777,7 +777,7 @@
             } else {
                 content.push(...t._propsFor(els[0]));
             }
-            const active = t.shadowRoot && t.shadowRoot.activeElement;
+            const active = t.shadowRoot?.activeElement;
             const focusId = active && t._props.contains(active) ? active.id || active.dataset.focus : null;
             t._props.replaceChildren(...content);
             // Put focus back on the same control, so keyboard users keep their place.
@@ -915,7 +915,7 @@
                     if (b) shapes.push(svgEl('rect', { class: 'selected', x: b.x, y: b.y, width: b.width, height: b.height, 'stroke-width': size / 4 }));
                 }
                 const parts = t._rig.parts;
-                for (const [id, part] of Object.entries(parts)) {
+                for (const part of Object.values(parts)) {
                     if (part.parent && parts[part.parent]) {
                         const [x2, y2] = parts[part.parent].pivot;
                         shapes.push(svgEl('line', { class: 'bone', x1: part.pivot[0], y1: part.pivot[1], x2, y2, 'stroke-width': size / 5 }));
