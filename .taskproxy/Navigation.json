@@ -22,5 +22,11 @@
     "icon": "grid|theme:warning|shade:tri|fill",
     "url": "/83c2c4a5-3ef0-4c1a-bc11-b4b97409c779",
     "children": null
+  },
+  {
+    "name": "Project Format",
+    "icon": "book-open",
+    "url": "/1de5fd46-aa0d-4fb0-81ba-17b56c7b8173",
+    "children": null
   }
 ]

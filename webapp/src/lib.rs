@@ -2,6 +2,7 @@ use crate::prelude::*;
 
 mod prelude;
 mod scene;
+mod stage;
 
 /* Define web-worker processes here */
 
@@ -25,6 +26,16 @@ pub fn evaluate_scene(request: String) -> Result<String, String> {
 #[wasm_bindgen]
 pub fn pose_at(request: String, frame: u32) -> Result<String, String> {
     scene::pose_at_json(&request, frame)
+}
+
+/// Where every cast member stands, and what every camera sees, on each frame of a version 2 scene. See `stage.rs`.
+/// example
+/// ```javascript,ignore
+/// let stage = JSON.parse(await webui.worker.evaluate_stage(JSON.stringify(scene)));
+/// ```
+#[wasm_bindgen]
+pub fn evaluate_stage(scene: String) -> Result<String, String> {
+    stage::evaluate_json(&scene)
 }
 
 /// Get UUID generated from JavaScript.

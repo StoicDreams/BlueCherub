@@ -87,6 +87,18 @@
         walk(svg, '');
     }
 
+    /** The ids that something in the drawing points at, such as a <use> copy or a clip path, so their elements must stay. */
+    function referencedIds(svg) {
+        const ids = new Set();
+        svg.querySelectorAll('*').forEach(node => {
+            for (const attr of node.attributes) {
+                if (attr.localName === 'href' && attr.value.trim().startsWith('#')) ids.add(attr.value.trim().slice(1));
+                for (const match of attr.value.matchAll(/url\(\s*(['"]?)#([^)'"]+)\1\s*\)/g)) ids.add(match[2].trim());
+            }
+        });
+        return ids;
+    }
+
     /** Make sure the SVG has a viewBox, which the stage and overlay share. */
     function ensureViewBox(svg) {
         if (svg.getAttribute('viewBox')) return;
@@ -255,9 +267,25 @@
             svgText: {
                 get() { return this._svg ? labelledText(this._svg) : ''; }
             },
+            /** The drawing's own frame, as `[x, y, width, height]`, or null. */
+            viewBox: {
+                get() { return this._svg ? viewBoxOf(this._svg) : null; }
+            },
+            /** The drawing's file name, without an extension. */
+            fileName: {
+                get() { return this._fileName; }
+            },
             /** The ids of the selected elements. */
             selection: {
                 get() { return [...this._selection]; }
+            },
+            /** True when something was edited since it was opened or last saved. */
+            isDirty: {
+                get() { return this._dirty; }
+            },
+            /** A number for each part that stays the same when the part is renamed, so its animation can follow it. */
+            partKeys: {
+                get() { return { ...this._partKeys }; }
             },
         },
         constructor() {
@@ -284,6 +312,8 @@
             t._original = null;
             t._fileName = 'rig';
             t._rig = { formatVersion: 1, parts: {} };
+            t._partKeys = {};
+            t._nextPartKey = 1;
             t._selection = [];
             t._undo = [];
             t._redo = [];
@@ -313,26 +343,54 @@
         /** Load SVG text to rig, with an optional rig to continue from. */
         loadSvg(text, fileName, rigData) {
             const t = this;
-            const svg = core().sanitizeSvg(text);
+            const removed = new Set();
+            const svg = core().sanitizeSvg(text, removed);
             ensureViewBox(svg);
             assignIds(svg);
             let problems = [];
             let rig = { formatVersion: 1, parts: {} };
             if (rigData) ({ rig, problems } = cleanRig(rigData, svg));
+            // The drawing this replaces can be brought back with Undo, and still counts as unsaved if it was.
+            const replacing = !!t._svg;
+            if (replacing) {
+                const wasDirty = t._dirty;
+                t._checkpoint();
+                t._dirty = wasDirty;
+            }
             t._original = text;
             t._fileName = fileBase(fileName);
-            t._undo = [];
-            t._redo = [];
-            t._dirty = false;
             t._setSvg(svg);
             t._rig = rig;
+            t._partKeys = {};
             t._selection = [];
             t._stopTest();
             t._update();
             const parts = Object.keys(rig.parts).length;
-            t._say(problems.length
+            const notes = [problems.length
                 ? `Opened with ${problems.length} problem${problems.length === 1 ? '' : 's'}: ${problems.join('; ')}.`
-                : `Loaded ${fileName}${parts ? ` with ${parts} parts` : ''}.`);
+                : `Loaded ${fileName}${parts ? ` with ${parts} parts` : ''}.`];
+            if (removed.size) notes.push(`Left out what the studio can't use: ${[...removed].join(', ')}.`);
+            if (replacing) notes.push('Undo brings back the drawing before it.');
+            t._say(notes.join(' '));
+        },
+        /** Start over with a project's drawing, or with nothing. There is nothing to undo, and nothing unsaved. */
+        openProject(content) {
+            const t = this;
+            // Read it first, so a drawing that can't be read leaves what is here alone.
+            if (content) core().sanitizeSvg(content.svg);
+            t._stopTest();
+            t._svg = null;
+            t._stage.replaceChildren();
+            t._stage.style.aspectRatio = '';
+            Object.assign(t, { _original: null, _fileName: 'rig', _rig: { formatVersion: 1, parts: {} }, _partKeys: {}, _selection: [], _undo: [], _redo: [], _dirty: false });
+            if (content) t.loadSvg(content.svg, `${content.name}.svg`, content.rig);
+            else t._say('');
+            t._dirty = false;
+            t._update();
+        },
+        /** What is here is stored, so leaving the page loses nothing. */
+        markSaved() {
+            this._dirty = false;
         },
         async _importFromInput() {
             const t = this;
@@ -364,10 +422,12 @@
         },
         async _loadSample() {
             const t = this;
+            // The studio loads his animation too, when there are no keys it would replace.
+            if (await t.openSample?.()) return;
             try {
                 const [svgText, rigData] = await Promise.all([
-                    fetch(SAMPLE_SVG).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); }),
-                    fetch(SAMPLE_RIG).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }),
+                    fetch(SAMPLE_SVG, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); }),
+                    fetch(SAMPLE_RIG, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }),
                 ]);
                 t.loadSvg(svgText, 'blue-cherub.svg', rigData);
             } catch (ex) {
@@ -396,7 +456,7 @@
         // ----- Undo -----
         _snapshot() {
             const t = this;
-            return { svg: labelledText(t._svg), rig: JSON.stringify(t._rig), selection: [...t._selection] };
+            return { svg: labelledText(t._svg), rig: JSON.stringify(t._rig), selection: [...t._selection], fileName: t._fileName, partKeys: { ...t._partKeys } };
         },
         /** Save the state before a change, so it can be undone. */
         _checkpoint() {
@@ -410,8 +470,25 @@
             const t = this;
             t._setSvg(core().sanitizeSvg(state.svg));
             t._rig = JSON.parse(state.rig);
+            t._fileName = state.fileName;
+            t._partKeys = { ...state.partKeys };
             t._selection = state.selection.filter(id => byId(t._svg, id));
             t._update();
+        },
+        /** Everything needed to carry on in a new rigger, or null when there is no drawing. */
+        keepWork() {
+            const t = this;
+            if (!t._svg) return null;
+            return { ...t._snapshot(), undo: t._undo, redo: t._redo, dirty: t._dirty, nextPartKey: t._nextPartKey };
+        },
+        /** Carry on from what keepWork returned. */
+        restoreWork(work) {
+            const t = this;
+            t._undo = work.undo;
+            t._redo = work.redo;
+            t._dirty = work.dirty;
+            t._nextPartKey = work.nextPartKey;
+            t._restore(work);
         },
         undo() {
             const t = this;
@@ -527,6 +604,12 @@
                 t._say(`${blocked.map(g => g.id).join(', ')} has a clip, mask, or filter, so ungrouping would change how it looks.`);
                 return;
             }
+            const referenced = referencedIds(t._svg);
+            const copied = groups.filter(g => referenced.has(g.id));
+            if (copied.length) {
+                t._say(`${copied.map(g => g.id).join(', ')} is used elsewhere in the drawing, so ungrouping would change how it looks.`);
+                return;
+            }
             t._checkpoint();
             const freed = [];
             groups.forEach(g => { freed.push(...t._unwrap(g)); });
@@ -578,7 +661,10 @@
         cleanUpGroups() {
             const t = this;
             const isPlain = g => [...g.attributes].every(a => a.name === 'id' || a.name === 'transform' || a.namespaceURI);
-            const candidates = () => [...t._svg.querySelectorAll('g')].filter(g => !t._rig.parts[g.id] && (g.children.length === 0 || (g.children.length === 1 && isPlain(g))));
+            // Swap drawings, and groups something else in the drawing points at, are doing something.
+            const used = referencedIds(t._svg);
+            Object.values(t._rig.parts).forEach(part => { (part.swaps || []).forEach(id => { used.add(id); }); });
+            const candidates = () => [...t._svg.querySelectorAll('g')].filter(g => !t._rig.parts[g.id] && !used.has(g.id) && (g.children.length === 0 || (g.children.length === 1 && isPlain(g))));
             if (!candidates().length) {
                 t._say('There are no empty or single-item groups to clean up.');
                 return;
@@ -631,6 +717,8 @@
             if (t._rig.parts[oldId]) {
                 t._rig.parts[newId] = t._rig.parts[oldId];
                 delete t._rig.parts[oldId];
+                t._partKeys[newId] = t._partKeys[oldId];
+                delete t._partKeys[oldId];
                 Object.values(t._rig.parts).forEach(p => { if (p.parent === oldId) p.parent = newId; });
             }
             Object.values(t._rig.parts).forEach(p => {
@@ -750,6 +838,7 @@
         _update() {
             const t = this;
             t._pruneSwaps();
+            t._keyParts();
             const has = !!t._svg;
             const els = has ? t._selectedElements() : [];
             t._buttons.undo.disabled = !t._undo.length;
@@ -763,6 +852,14 @@
             t._renderProps(els);
             t._renderSwapVisibility();
             t._renderOverlay(els);
+            if (has) t.dispatchEvent(new CustomEvent('edited'));
+        },
+        /** Give each new part a key, and forget the keys of parts that are gone. */
+        _keyParts() {
+            const t = this;
+            const keys = {};
+            Object.keys(t._rig.parts).forEach(id => { keys[id] = t._partKeys[id] || t._nextPartKey++; });
+            t._partKeys = keys;
         },
         _renderProps(els) {
             const t = this;
@@ -881,14 +978,19 @@
             const t = this;
             const selected = new Set(t._selection);
             const rules = [];
+            // A drawing the artist hid in their drawing tool still shows when it's the one at rest or selected.
+            const show = id => { if (byId(t._svg, id)?.getAttribute('display') === 'none') rules.push(`.stage [id="${CSS.escape(id)}"]{display:inline}`); };
             for (const part of Object.values(t._rig.parts)) {
                 (part.swaps || []).slice(1).forEach(swapId => {
                     const option = t._svg && byId(t._svg, swapId);
                     const showing = option && [...selected].some(s => s === swapId || (byId(t._svg, s) && (option.contains(byId(t._svg, s)))));
                     if (!showing) rules.push(`.stage [id="${CSS.escape(swapId)}"]{display:none}`);
+                    else show(swapId);
                 });
                 if (part.swaps && [...selected].some(s => part.swaps.slice(1).includes(s))) {
                     rules.push(`.stage [id="${CSS.escape(part.swaps[0])}"]{display:none}`);
+                } else if (part.swaps) {
+                    show(part.swaps[0]);
                 }
             }
             t._swapStyle.textContent = rules.join('\n');
@@ -940,10 +1042,14 @@
                 ev.preventDefault();
                 ev.stopPropagation();
                 dot.setPointerCapture(ev.pointerId);
-                t._checkpoint();
+                let moved = false;
                 const move = e => {
                     const p = toSvg(e);
                     if (!p) return;
+                    if (!moved) {
+                        moved = true;
+                        t._checkpoint();
+                    }
                     t._rig.parts[id].pivot = [round(p.x), round(p.y)];
                     dot.setAttribute('cx', round(p.x));
                     dot.setAttribute('cy', round(p.y));
@@ -952,7 +1058,7 @@
                     dot.removeEventListener('pointermove', move);
                     dot.removeEventListener('pointerup', up);
                     dot.removeEventListener('pointercancel', up);
-                    t._update();
+                    if (moved) t._update();
                 };
                 dot.addEventListener('pointermove', move);
                 dot.addEventListener('pointerup', up);

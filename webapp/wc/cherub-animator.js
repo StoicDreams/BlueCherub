@@ -64,7 +64,6 @@
         return { formatVersion: 1, rig: `${name}.rig.json`, fps: 24, frameCount: 48, holdFrames: 1, tracks: [], library: { poses: {}, actions: {} } };
     }
 
-    /** Check an opened scene and keep the tracks for parts this rig has. */
     const hasSwaps = (rig, part) => !!(rig.parts[part] && Array.isArray(rig.parts[part].swaps) && rig.parts[part].swaps.length);
 
     /** The properties a part can key: the six values, plus `swap` when it has swap drawings. */
@@ -86,15 +85,21 @@
             .filter((k, i, all) => i === 0 || all[i - 1].frame !== k.frame);
     }
 
+    /**
+     * Without a rig, every part's tracks are kept, such as a project's keys that wait for a part. Otherwise only the tracks
+     * for parts the rig has are kept, and `dropped` gets the names of the others.
+     */
+    const allowed = (rig, part) => rig ? keyable(rig, part) : [...PROPERTIES.map(p => p.name), 'swap'];
+
     function cleanTracks(tracks, rig, dropped) {
         const seen = new Set();
         const out = [];
         for (const track of Array.isArray(tracks) ? tracks : []) {
-            if (!track || !rig.parts[track.part]) {
+            if (!track || typeof track.part !== 'string' || (rig && !rig.parts[track.part])) {
                 if (track?.part && dropped) dropped.add(track.part);
                 continue;
             }
-            if (!keyable(rig, track.part).includes(track.property) || seen.has(`${track.part}|${track.property}`)) continue;
+            if (!allowed(rig, track.part).includes(track.property) || seen.has(`${track.part}|${track.property}`)) continue;
             const keys = cleanKeys(track.keys, track.property);
             if (!keys.length) continue;
             seen.add(`${track.part}|${track.property}`);
@@ -106,7 +111,7 @@
     const NAME_LIMIT = 40;
     const cleanName = name => typeof name === 'string' ? name.trim().slice(0, NAME_LIMIT) : '';
 
-    /** Saved poses and actions, kept to the parts this rig has. */
+    /** Saved poses and actions, kept to the parts this rig has, or all of them without a rig. */
     function cleanLibrary(data, rig) {
         const library = { poses: {}, actions: {} };
         const source = data && typeof data === 'object' ? data : {};
@@ -115,9 +120,9 @@
             if (!name || !pose || typeof pose !== 'object') continue;
             const parts = {};
             for (const [part, values] of Object.entries(pose)) {
-                if (!rig.parts[part] || !values || typeof values !== 'object') continue;
+                if ((rig && !rig.parts[part]) || !values || typeof values !== 'object') continue;
                 const kept = {};
-                keyable(rig, part).forEach(prop => { if (Number.isFinite(values[prop])) kept[prop] = values[prop]; });
+                allowed(rig, part).forEach(prop => { if (Number.isFinite(values[prop])) kept[prop] = values[prop]; });
                 if (Object.keys(kept).length) parts[part] = kept;
             }
             if (Object.keys(parts).length) library.poses[name] = parts;
@@ -132,6 +137,7 @@
         return library;
     }
 
+    /** Check an opened scene. Returns it, and the parts it had keys for that the rig doesn't have. */
     function cleanScene(data, rig, name) {
         if (!data || typeof data !== 'object' || data.formatVersion !== 1) throw new Error('This is not a version 1 Blue Cherub scene');
         const scene = newScene(name);
@@ -151,6 +157,18 @@
         props: {
             /** The scene as saved. */
             sceneData: {
+                get() { return JSON.parse(JSON.stringify(this._liveScene())); }
+            },
+            /** The player on the stage, for playing the scene's sounds along with it. */
+            player: {
+                get() { return this._player; }
+            },
+            /** True when something was edited since it was opened or last saved. */
+            isDirty: {
+                get() { return this._dirty; }
+            },
+            /** The scene with the keys that wait for a part the rig doesn't have, for storing in a project. */
+            workScene: {
                 get() { return JSON.parse(JSON.stringify(this._scene)); }
             },
             /** The frame being edited. */
@@ -203,6 +221,7 @@
             });
             t._svgText = '';
             t._rig = null;
+            t._partKeys = {};
             t._name = 'scene';
             t._scene = newScene('scene');
             t._frame = 0;
@@ -251,20 +270,24 @@
         },
         // ----- Loading -----
         /**
-         * Use a rigged character. The scene keeps its keys for parts the rig still has.
-         * @param {object} data - `svg` (rigged SVG text), `rig` (rig data), and `name` (file name without extension).
+         * Use a rigged character. Keys follow parts that were renamed. Keys for parts the rig doesn't have are kept but
+         * not shown, so they come back if the part does.
+         * @param {object} data - `svg` (rigged SVG text), `rig` (rig data), `name` (file name without extension), and
+         * `partKeys` (the rigger's key for each part, which stays the same when the part is renamed).
          */
-        async setRig({ svg, rig, name }) {
+        async setRig({ svg, rig, name, partKeys = {} }) {
             const t = this;
             t.pause();
+            t._followRenames(partKeys);
             t._svgText = svg;
             t._rig = { formatVersion: 1, parts: JSON.parse(JSON.stringify(rig.parts || {})) };
+            t._partKeys = { ...partKeys };
             t._name = name || 'scene';
-            const { scene, dropped } = cleanScene(t._scene, t._rig, t._name);
-            t._scene = scene;
+            const scene = t._scene;
+            const waiting = [...new Set(scene.tracks.map(tr => tr.part))].filter(part => !t._rig.parts[part]);
             if (t._part && !t._rig.parts[t._part]) t._part = null;
             t._frame = Math.min(t._frame, scene.frameCount - 1);
-            const result = await t._player.loadData({ svg, rig: t._rig, scene });
+            const result = await t._player.loadData({ svg, rig: t._rig, scene: t._liveScene() });
             if (!result.ok) {
                 t._say(`Could not show this rig: ${result.error}`);
                 return result;
@@ -273,10 +296,80 @@
             await t._refreshPose();
             t._render();
             const count = Object.keys(t._rig.parts).length;
-            t._say(dropped.length
-                ? `Using ${t._name} with ${count} parts. Removed keys for parts it no longer has: ${dropped.join(', ')}.`
+            t._say(waiting.length
+                ? `Using ${t._name} with ${count} parts. It has no ${waiting.join(', ')}, so those keys are kept but not shown.`
                 : `Using ${t._name} with ${count} parts.`);
             return result;
+        },
+        /** Start over with a project's scene, or an empty one. The rig comes next, from setRig. Nothing is left to undo. */
+        openProject(scene) {
+            const t = this;
+            const next = scene ? cleanScene(scene, null, 'scene').scene : newScene('scene');
+            t.pause();
+            Object.assign(t, { _scene: next, _rig: null, _svgText: '', _partKeys: {}, _part: null, _poses: {}, _frame: 0, _undo: [], _redo: [], _dirty: false });
+            t._say('');
+            t._render();
+        },
+        /** Follow what the Rig tab did to the parts, such as renaming one, without showing the new rig yet. */
+        followRig(partKeys) {
+            const t = this;
+            if (!t._rig) return;
+            t._followRenames(partKeys);
+            t._partKeys = { ...partKeys };
+        },
+        /** What is here is stored, so leaving the page loses nothing. */
+        markSaved() {
+            this._dirty = false;
+        },
+        /** The scene's tracks that the rig can play. The others are kept in the scene, but never sent to the evaluator or saved. */
+        _liveTracks(tracks = this._scene.tracks) {
+            const rig = this._rig;
+            return rig ? tracks.filter(tr => rig.parts[tr.part] && keyable(rig, tr.part).includes(tr.property)) : tracks;
+        },
+        /** The scene as it plays, downloads, and exports. */
+        _liveScene() {
+            const t = this;
+            return { ...t._scene, tracks: t._liveTracks(), library: t._rig ? cleanLibrary(t._scene.library, t._rig) : t._scene.library };
+        },
+        /** Move keys, saved poses, and saved actions to the new names of parts renamed since the last rig, in the undo steps too. */
+        _followRenames(partKeys) {
+            const t = this;
+            const names = new Map(Object.entries(partKeys).map(([part, key]) => [key, part]));
+            const renamed = new Map();
+            for (const [part, key] of Object.entries(t._partKeys)) {
+                if (names.has(key) && names.get(key) !== part) renamed.set(part, names.get(key));
+            }
+            if (!renamed.size) return;
+            const targets = new Set(renamed.values());
+            // Tracks waiting for a part that had the new name before would clash with the renamed part's own.
+            const move = tracks => tracks.filter(tr => renamed.has(tr.part) || !targets.has(tr.part)).map(tr => ({ ...tr, part: renamed.get(tr.part) || tr.part }));
+            const follow = scene => ({
+                ...scene,
+                tracks: move(scene.tracks),
+                library: {
+                    poses: Object.fromEntries(Object.entries(scene.library.poses).map(([name, pose]) => [name, Object.fromEntries(
+                        Object.entries(pose).filter(([part]) => renamed.has(part) || !targets.has(part)).map(([part, values]) => [renamed.get(part) || part, values]))])),
+                    actions: Object.fromEntries(Object.entries(scene.library.actions).map(([name, action]) => [name, { ...action, tracks: move(action.tracks) }])),
+                },
+            });
+            t._scene = follow(t._scene);
+            [t._undo, t._redo].forEach(steps => { steps.forEach((step, i) => { steps[i] = JSON.stringify(follow(JSON.parse(step))); }); });
+            if (renamed.has(t._part)) t._part = renamed.get(t._part);
+        },
+        /** Everything needed to carry on in a new animator, or null when there is no rig. */
+        keepWork() {
+            const t = this;
+            if (!t._rig) return null;
+            return {
+                rig: { svg: t._svgText, rig: t._rig, name: t._name, partKeys: t._partKeys },
+                scene: t._scene, frame: t._frame, part: t._part, undo: t._undo, redo: t._redo, dirty: t._dirty,
+            };
+        },
+        /** Carry on from what keepWork returned. */
+        async restoreWork(work) {
+            const t = this;
+            Object.assign(t, { _scene: work.scene, _frame: work.frame, _part: work.part, _undo: work.undo, _redo: work.redo, _dirty: work.dirty });
+            await t.setRig(work.rig);
         },
         /** Replace the scene, such as one opened from a file. Keys for parts the rig doesn't have are dropped. */
         async setScene(data) {
@@ -289,21 +382,30 @@
             await t._changed();
             return dropped;
         },
+        /** Load Blue Cherub and his idle scene. Resolves to false when it couldn't. */
         async loadSample() {
             const t = this;
             try {
-                const get = (url, kind) => fetch(url).then(r => { if (!r.ok) throw new Error(`${kind} ${r.status}`); return kind === 'svg' ? r.text() : r.json(); });
+                const get = (url, kind) => fetch(url, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(`${kind} ${r.status}`); return kind === 'svg' ? r.text() : r.json(); });
                 const [svg, rig, scene] = await Promise.all([get(SAMPLE.svg, 'svg'), get(SAMPLE.rig, 'rig'), get(SAMPLE.scene, 'scene')]);
-                t._scene = newScene('blue-cherub');
-                await t.setRig({ svg, rig, name: 'blue-cherub' });
+                // In the studio, the sample goes through the Rig tab, so both tabs show the same character.
+                if (typeof t.openRig === 'function') await t.openRig({ svg, rig, name: 'blue-cherub' });
+                else await t.setRig({ svg, rig, name: 'blue-cherub' });
+                // A scene this replaces can be brought back with Undo, and still counts as unsaved if it was.
+                const replacing = t._scene.tracks.length > 0 || Object.values(t._scene.library).some(saved => Object.keys(saved).length);
+                if (replacing) {
+                    const wasDirty = t._dirty;
+                    t._checkpoint();
+                    t._dirty = wasDirty;
+                }
                 t._scene = cleanScene(scene, t._rig, 'blue-cherub').scene;
-                t._undo = [];
-                t._redo = [];
                 t._frame = 0;
                 await t._changed(false);
-                t._say('Loaded the Blue Cherub idle scene.');
+                t._say(`Loaded the Blue Cherub idle scene.${replacing ? ' Undo brings back the scene before it.' : ''}`);
+                return true;
             } catch (ex) {
                 t._say(`Could not load the sample: ${ex.message}`);
+                return false;
             }
         },
         async _openFromInput() {
@@ -465,7 +567,7 @@
             if (!t._rig) return;
             if (!keepSelection && t._part && !t._rig.parts[t._part]) t._part = null;
             t._frame = Math.min(t._frame, t._scene.frameCount - 1);
-            const result = await t._player.updateScene(t._scene);
+            const result = await t._player.updateScene(t._liveScene());
             if (!result.ok && result.error !== 'Replaced by a newer scene') t._say(`The scene has a problem: ${result.error}`);
             t._player.showFrame(t._frame);
             await t._refreshPose();
@@ -477,7 +579,7 @@
             const token = ++t._poseToken;
             try {
                 await core().workerReady();
-                const json = await webui.worker.pose_at(JSON.stringify({ rig: t._rig, scene: t._scene }), t._frame);
+                const json = await webui.worker.pose_at(JSON.stringify({ rig: t._rig, scene: t._liveScene() }), t._frame);
                 if (token === t._poseToken) t._poses = JSON.parse(json);
             } catch (ex) {
                 if (token === t._poseToken) t._say(`Could not read the pose: ${ex}`);
@@ -503,10 +605,10 @@
             }
             return [...out];
         },
-        async _posesAt(frame) {
+        async _posesAt(frame, scene = this._liveScene()) {
             const t = this;
             await core().workerReady();
-            return JSON.parse(await webui.worker.pose_at(JSON.stringify({ rig: t._rig, scene: t._scene }), frame));
+            return JSON.parse(await webui.worker.pose_at(JSON.stringify({ rig: t._rig, scene }), frame));
         },
         _poseValues(id, pose) {
             const t = this;
@@ -561,22 +663,47 @@
                 return t._say(`Choose frames from 0 to ${last}, with "from" before "to".`);
             }
             const parts = new Set(t._scopeParts(scope));
-            let startPoses, endPoses;
+            const used = t._liveTracks().filter(tr => parts.has(tr.part));
+            // Where the range cuts into the motion between two keys, that piece no longer follows one ease, so each of its
+            // frames is keyed. Steady and held motion can be cut anywhere.
+            const cuts = track => {
+                if (track.property === 'swap') return [];
+                const frames = new Set();
+                track.keys.forEach((key, i) => {
+                    const next = track.keys[i + 1];
+                    if (!next || key.ease === 'linear' || key.ease === 'step' || key.value === next.value) return;
+                    const cutsIn = (from > key.frame && from < next.frame) || (to > key.frame && to < next.frame);
+                    if (!cutsIn) return;
+                    for (let f = Math.max(from, key.frame); f <= Math.min(to, next.frame); f++) frames.add(f);
+                });
+                return [...frames];
+            };
+            const cutFrames = new Map(used.map(track => [track, new Set(cuts(track))]));
+            const poses = new Map();
             try {
-                [startPoses, endPoses] = await Promise.all([t._posesAt(from), t._posesAt(to)]);
+                // The motion itself, before animating on twos holds any of it.
+                const scene = { ...t._liveScene(), holdFrames: 1 };
+                const wanted = [...new Set([from, to, ...[...cutFrames.values()].flatMap(frames => [...frames])])];
+                (await Promise.all(wanted.map(f => t._posesAt(f, scene)))).forEach((pose, i) => { poses.set(wanted[i], pose); });
             } catch (ex) {
                 return t._say(`Could not read the poses: ${ex}`);
             }
             const length = to - from;
             const tracks = [];
-            for (const track of t._scene.tracks) {
-                if (!parts.has(track.part)) continue;
-                const value = (poses, prop) => prop === 'swap' ? poses[track.part].swap : round(poses[track.part][prop], 4);
+            for (const track of used) {
+                const value = f => {
+                    const pose = poses.get(f)[track.part];
+                    return track.property === 'swap' ? pose.swap : round(pose[track.property], 4);
+                };
+                const cut = cutFrames.get(track);
+                const ease = (f, own) => cut.has(f) && cut.has(f + 1) ? 'linear' : own;
                 const governing = [...track.keys].reverse().find(k => k.frame <= from);
                 // The start and end values are keyed too, so the action plays the same wherever its keys fell.
-                const keys = [{ frame: 0, value: value(startPoses, track.property), ease: governing ? governing.ease : 'inOut' }];
-                track.keys.filter(k => k.frame > from && k.frame < to).forEach(k => { keys.push({ frame: k.frame - from, value: k.value, ease: k.ease }); });
-                keys.push({ frame: length, value: value(endPoses, track.property), ease: 'inOut' });
+                const own = new Map(track.keys.filter(k => k.frame > from && k.frame < to).map(k => [k.frame, k]));
+                const frames = [...new Set([...own.keys(), ...cut])].filter(f => f > from && f < to).sort((a, b) => a - b);
+                const keys = [{ frame: 0, value: value(from), ease: ease(from, governing ? governing.ease : 'inOut') }];
+                frames.forEach(f => { keys.push({ frame: f - from, value: own.has(f) ? own.get(f).value : value(f), ease: ease(f, own.has(f) ? own.get(f).ease : 'linear') }); });
+                keys.push({ frame: length, value: value(to), ease: 'inOut' });
                 if (track.property === 'swap') keys.forEach(k => { k.ease = 'step'; });
                 tracks.push({ part: track.part, property: track.property, keys });
             }
@@ -738,7 +865,7 @@
                 // One evaluation at a time keeps dragging smooth on big rigs.
                 if (!pending) {
                     pending = true;
-                    t._player.updateScene(t._scene).then(() => { pending = false; });
+                    t._player.updateScene(t._liveScene()).then(() => { pending = false; });
                 }
             };
             const up = () => {
@@ -798,7 +925,7 @@
             this._status.innerText = message;
         },
         _keysAt(part, frame) {
-            return this._scene.tracks.filter(tr => tr.part === part).flatMap(tr => tr.keys.filter(k => k.frame === frame).map(k => ({ ...k, property: tr.property })));
+            return this._liveTracks().filter(tr => tr.part === part).flatMap(tr => tr.keys.filter(k => k.frame === frame).map(k => ({ ...k, property: tr.property })));
         },
         _render() {
             const t = this;
@@ -840,6 +967,7 @@
             t._describeExport();
             t._renderLanes();
             t._renderOverlay();
+            t.dispatchEvent(new CustomEvent('edited'));
             if (focusKey && !t.shadowRoot.activeElement?.isConnected) {
                 const again = t.shadowRoot.querySelector(`[data-focus="${CSS.escape(focusKey)}"], [id="${CSS.escape(focusKey)}"]`);
                 if (again) again.focus({ preventScroll: true });
@@ -932,7 +1060,7 @@
             const last = Math.max(1, t._scene.frameCount - 1);
             const pos = frame => `${Math.min(100, (frame / last) * 100)}%`;
             const rows = t._partIds().map(id => {
-                const frames = [...new Set(t._scene.tracks.filter(tr => tr.part === id).flatMap(tr => tr.keys.map(k => k.frame)))].sort((a, b) => a - b);
+                const frames = [...new Set(t._liveTracks().filter(tr => tr.part === id).flatMap(tr => tr.keys.map(k => k.frame)))].sort((a, b) => a - b);
                 const lane = el('div', { class: 'lane' }, frames.filter(f => f < t._scene.frameCount).map(f => el('button', {
                     type: 'button',
                     class: f === t._frame && id === t._part ? 'key current' : 'key',
@@ -1008,6 +1136,7 @@
 </div>
 </details>
 <details class="library export-box"><summary>Export: video or frames</summary>
+<p class="note">Exports this drawing by itself. The Scene tab exports everything on the stage.</p>
 <app-cherub-export></app-cherub-export>
 </details>
 </div>

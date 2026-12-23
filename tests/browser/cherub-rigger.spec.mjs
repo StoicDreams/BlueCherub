@@ -37,6 +37,51 @@ function boxes(rigger, ids) {
     }), ids);
 }
 
+// How a shape on the stage looks once every style applies.
+const look = (rigger, id, property) => rigger.evaluate((el, [id, property]) => getComputedStyle(el.shadowRoot.querySelector(`.stage [id="${id}"]`))[property], [id, property]);
+
+test.describe('app-cherub-rigger with drawings from other tools', () => {
+    test('keeps the colors a drawing sets in a style element, as Illustrator does', async ({ page }) => {
+        const rigger = await openStudio(page);
+        await importSvg(rigger, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs><style>.cls-1, .cls-2 { fill: #ff0000 } .cls-2 { stroke: #00ff00; opacity: .5 } rect { fill: #0000ff } .bad { fill: url(https://example.com/x.svg#a) } #forced { fill: #123456 !important }</style></defs>
+  <rect id="one" class="cls-1" width="20" height="20"/><rect id="two" class="cls-2" width="20" height="20"/>
+  <rect id="plain" width="20" height="20"/><circle id="own" class="cls-1" style="fill:#ffff00" r="9"/>
+  <circle id="forced" style="fill:#ffff00" r="9"/><circle id="outside" class="bad" r="9"/>
+</svg>`, 'illustrator.svg');
+        expect(await look(rigger, 'one', 'fill')).toBe('rgb(255, 0, 0)');
+        expect(await look(rigger, 'two', 'stroke')).toBe('rgb(0, 255, 0)');
+        expect(await look(rigger, 'two', 'opacity')).toBe('0.5');
+        expect(await look(rigger, 'plain', 'fill')).toBe('rgb(0, 0, 255)');
+        expect(await look(rigger, 'own', 'fill')).toBe('rgb(255, 255, 0)');
+        expect(await look(rigger, 'forced', 'fill')).toBe('rgb(18, 52, 86)');
+        const saved = await rigger.evaluate(el => el.svgText);
+        expect(saved).not.toContain('<style');
+        expect(saved).not.toContain('example.com');
+    });
+
+    test('swaps and opacity work on drawings with inline styles, as Inkscape writes', async ({ page }) => {
+        const rigger = await openStudio(page);
+        await importSvg(rigger, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <g id="mouth"><g id="smile" style="display:inline"><circle r="9"/></g><g id="scream" style="display:inline"><circle r="5"/></g><g id="frown" style="display:none"><circle r="7"/></g></g>
+  <g id="ghost" style="opacity:1;fill:#ff0000"><circle r="4"/></g>
+</svg>`, 'inkscape.svg');
+        await rigger.evaluate(el => { el.makePart('mouth'); el.setSwaps('mouth', ['smile', 'scream', 'frown']); el.makePart('ghost'); });
+        expect(await look(rigger, 'scream', 'display')).toBe('none');
+        expect(await look(rigger, 'ghost', 'fill')).toBe('rgb(255, 0, 0)');
+        await page.getByRole('tab', { name: 'Animate' }).click();
+        const animator = page.locator('app-cherub-animator');
+        await expect(animator.locator('.status')).toContainText('Using inkscape with 2 parts');
+        await animator.evaluate(async el => { await el.setValue('ghost', 'opacity', 0.2); await el.setValue('mouth', 'swap', 2); });
+        const played = (id, property) => animator.evaluate((el, [id, property]) => getComputedStyle(el.shadowRoot.querySelector('app-cherub-player').svgElement.querySelector(`#${id}`))[property], [id, property]);
+        expect(await played('ghost', 'opacity')).toBe('0.2');
+        expect(await played('smile', 'display')).toBe('none');
+        expect(await played('scream', 'display')).toBe('none');
+        // The one the artist hid shows when it's chosen.
+        expect(await played('frown', 'display')).not.toBe('none');
+    });
+});
+
 test.describe('app-cherub-rigger', () => {
     test('keeps a drawing\'s labels in what it saves, without showing them as tooltips on the stage', async ({ page }) => {
         const rigger = await openStudio(page);
@@ -77,7 +122,8 @@ test.describe('app-cherub-rigger', () => {
         await rigger.getByRole('button', { name: 'Group', exact: true }).click();
         await expect(rigger.locator('.status')).toContainText('Grouped 2 elements as group');
         await expect.poll(() => rigger.evaluate(el => el.selection)).toEqual(['group']);
-        // Both shapes now sit in the new group, drawn where they were.
+        // Both shapes now sit in the new group, drawn where they were. Saving the project doesn't move them either.
+        await expect(page.locator('app-cherub-project .state')).toHaveText('Saved in this browser');
         await expect.poll(() => rigger.evaluate(el => [...el.shadowRoot.querySelectorAll('.stage #group > *')].map(e => e.id))).toEqual(['bc-1-0', 'bc-2-0-0']);
         await expect.poll(() => boxes(rigger, ['bc-1-0', 'bc-1-1', 'bc-2-0-0'])).toEqual(before);
 
@@ -167,7 +213,10 @@ test.describe('app-cherub-rigger', () => {
 
         // Open them in a fresh page, with one part the SVG doesn't have.
         rig.parts.ghost = { pivot: [0, 0], parent: 'bc-1-1' };
-        await openStudio(page);
+        await expect(page.locator('app-cherub-project .state')).toHaveText('Saved in this browser');
+        await openPage(page, '/studio');
+        await expectSignedIn(page, 1);
+        await page.locator('app-cherub-project').getByRole('button', { name: 'New project' }).click();
         await expect(rigger.getByRole('button', { name: 'Open rig' })).toBeVisible();
         await rigger.locator('input[name="rig-files"]').setInputFiles([
             { name: 'my-character.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(files['my-character.svg']) },

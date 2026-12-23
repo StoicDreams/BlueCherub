@@ -3,7 +3,7 @@
 <webui-pinned-side>
 
 <webui-page-segment slot="side">
-<app-cherub-player src="/animations/blue-cherub-idle.scene.json" label="Blue Cherub floating in place, bow drawn, wing flapping" max-width="320" autoplay></app-cherub-player>
+<app-cherub-player src="/animations/blue-cherub-idle.scene.json" label="Blue Cherub standing with his bow drawn, wing flapping" max-width="320" autoplay></app-cherub-player>
 </webui-page-segment>
 
 <webui-flex column align="center" class="gap-2">
@@ -45,14 +45,34 @@
 <p>Save a pose, then drop it onto any frame. Save a stretch of motion as an action, like a wing flap, and insert it anywhere, as many times as you like. The scene grows to fit.</p>
 </app-feature>
 
-<app-feature src="/img/screenshots/studio/animate-export.png" alt="The export panel with MP4 video chosen at 720p, showing the size and length">
+<app-feature src="/img/screenshots/studio/scene-stage.png" alt="The Scene tab, with two Blue Cherubs facing each other in a park at night">
+<h3>Build whole scenes</h3>
+<p>Put characters, props, and backgrounds on one stage. Drag them into place, walk them across it, flip them around, and choose who stands in front. Keep as many scenes as your story needs in one project.</p>
+</app-feature>
+
+<app-feature src="/img/screenshots/studio/scene-cameras.png" alt="A tall camera's frame on a wide stage, with its middle, zoom, and keys beside it" reverse>
+<h3>Point a camera at it</h3>
+<p>Pan across the park or push in on a face. Add a wide camera for YouTube and a tall one for Shorts, and one scene exports as both.</p>
+</app-feature>
+
+<app-feature src="/img/screenshots/studio/scene-sound.png" alt="Two sounds drawn on the scene's timeline, with the selected one's volume, length, and fades beside it">
+<h3>Add sound</h3>
+<p>Drop voices, music, and effects on the timeline, right on the frame where they belong. Trim them, fade them, set how loud they are, and hear them as the scene plays.</p>
+</app-feature>
+
+<app-feature src="/img/screenshots/studio/animate-export.png" alt="The export panel with MP4 video chosen at 720p, showing the size and length" reverse>
 <h3>Export video or frames</h3>
-<p>Export an MP4 video, ready for YouTube, TikTok, or Instagram, or every frame as a PNG with a transparent background if you like. Pick the size, from 360p to 4K. It all happens in your browser, so your work never leaves your computer.</p>
+<p>Export an MP4 video with its sound, ready for YouTube, TikTok, or Instagram, or every frame as a PNG with a transparent background if you like. Pick the size, from 360p to 4K. It all happens in your browser, so your work never leaves your computer.</p>
+</app-feature>
+
+<app-feature src="/img/screenshots/studio/projects.png" alt="The project list, with a Blue Cherub project ready to continue">
+<h3>Saved as you work</h3>
+<p>Your project saves in your browser after every change, so you can close the tab and continue later. Download it as one project file to back it up or open it on another computer.</p>
 </app-feature>
 
 <webui-flex column align="center" class="gap-2">
 <h2>Yours to keep</h2>
-<p>Rigs, scenes, and videos download as plain files you own. Sign in to open the studio. Everything in it is free.</p>
+<p>Projects, rigs, scenes, and videos download as plain files you own. Sign in to open the studio. Everything in it is free.</p>
 <webui-flex justify="center" wrap class="gap-3">
 <webui-link href="/studio" icon="paintbrush">Open the studio</webui-link>
 <webui-link href="/guide" icon="book-open">Read the guide</webui-link>

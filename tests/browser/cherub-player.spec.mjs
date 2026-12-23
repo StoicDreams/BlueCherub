@@ -1,4 +1,4 @@
-import { test, expect, openPage } from '../support/site.mjs';
+import { test, expect, openPage, signIn } from '../support/site.mjs';
 
 // app-cherub-player needs webapp/pkg (the Rust scene evaluator), built by RunLocal.ps1 or wasm-pack.
 test.describe('app-cherub-player', () => {
@@ -12,7 +12,7 @@ test.describe('app-cherub-player', () => {
         // The frame keeps moving while it plays.
         const first = await player.evaluate(el => el.currentFrame);
         await expect.poll(() => player.evaluate(el => el.currentFrame)).not.toBe(first);
-        await expect(player.getByRole('img', { name: /Blue Cherub floating in place/ })).toBeVisible();
+        await expect(player.getByRole('img', { name: /Blue Cherub standing with his bow drawn/ })).toBeVisible();
     });
 
     test('hovering the drawing shows no tooltip, while its play button keeps one', async ({ page }) => {
@@ -134,4 +134,36 @@ test.describe('app-cherub-player swaps', () => {
         await expect.poll(() => shown(38)).toEqual([false, true]);
         await expect.poll(() => shown(40)).toEqual([true, false]);
     });
+});
+
+test('changed animation files show on the next load, on the home page and in the studio', async ({ page }) => {
+    // A browser may use its saved copy of a file without asking for a newer one, unless the request says to check.
+    await page.addInitScript(() => {
+        window.animationRequests = [];
+        const send = window.fetch;
+        window.fetch = (url, options) => {
+            if (`${url?.url || url}`.includes('/animations/')) window.animationRequests.push(options?.cache);
+            return send(url, options);
+        };
+    });
+    const requests = () => page.evaluate(() => window.animationRequests);
+    await openPage(page, '/');
+    await expect(page.locator('app-cherub-player')).toHaveAttribute('loaded', '');
+    expect(await requests()).toEqual(Array(3).fill('no-cache'));
+
+    await signIn(page, 1);
+    await openPage(page, '/studio');
+    const studio = page.locator('app-cherub-studio');
+    // The Scene tab only fetches the sample for a project that doesn't have it yet, so it goes first.
+    await studio.getByRole('tab', { name: 'Scene' }).click();
+    await studio.locator('app-cherub-stage').getByRole('button', { name: 'Add Blue Cherub', exact: true }).last().click();
+    await expect(studio.locator('app-cherub-stage .cast button')).toHaveText(['Blue Cherub']);
+    await studio.getByRole('tab', { name: 'Rig' }).click();
+    await studio.locator('app-cherub-rigger').getByRole('button', { name: 'Blue Cherub sample' }).click();
+    await expect(studio.locator('app-cherub-rigger .status')).toContainText('Loaded blue-cherub.svg');
+    await studio.getByRole('tab', { name: 'Animate' }).click();
+    await studio.locator('app-cherub-animator').getByRole('button', { name: 'Blue Cherub sample' }).click();
+    await expect(studio.locator('app-cherub-animator .status')).toContainText('Loaded the Blue Cherub idle scene');
+    await expect.poll(async () => (await requests()).length).toBe(8);
+    expect(await requests()).toEqual(Array(8).fill('no-cache'));
 });

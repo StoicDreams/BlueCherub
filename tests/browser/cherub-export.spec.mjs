@@ -161,4 +161,14 @@ test.describe('app-cherub-export', () => {
         await exporter.getByRole('button', { name: 'Export' }).click();
         await expect(exporter.locator('.export-status')).toContainText('This browser cannot make videos');
     });
+
+    test('says videos need a secure page when opened over plain http', async ({ page }) => {
+        const exporter = await openExport(page);
+        await page.evaluate(() => {
+            delete window.VideoEncoder;
+            Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true });
+        });
+        await exporter.getByRole('button', { name: 'Export' }).click();
+        await expect(exporter.locator('.export-status')).toContainText('Videos need a secure page');
+    });
 });

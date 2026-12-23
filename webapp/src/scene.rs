@@ -10,13 +10,13 @@ use std::collections::{HashMap, HashSet};
 
 /// Highest rig and scene format this code reads.
 pub const FORMAT_VERSION: u32 = 1;
-const MAX_FPS: u32 = 60;
+pub(crate) const MAX_FPS: u32 = 60;
 /// Ten minutes at the highest frame rate.
-const MAX_FRAMES: u32 = MAX_FPS * 60 * 10;
+pub(crate) const MAX_FRAMES: u32 = MAX_FPS * 60 * 10;
 const MAX_PARTS: usize = 500;
-const MAX_KEYS: usize = 20_000;
+pub(crate) const MAX_KEYS: usize = 20_000;
 /// Numbers in one evaluated frame table, so a scene can't use up the browser's memory.
-const MAX_OUTPUT_VALUES: usize = 8_000_000;
+pub(crate) const MAX_OUTPUT_VALUES: usize = 8_000_000;
 /// Values written for each part in each frame: the six numbers of an SVG matrix, opacity,
 /// then the index of the swap drawing to show (-1 for a part without swaps).
 pub const VALUES_PER_PART: usize = 8;
@@ -151,16 +151,16 @@ pub struct Matrix {
 impl Matrix {
     pub const IDENTITY: Matrix = Matrix { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 };
 
-    fn translate(x: f64, y: f64) -> Matrix {
+    pub(crate) fn translate(x: f64, y: f64) -> Matrix {
         Matrix { e: x, f: y, ..Matrix::IDENTITY }
     }
 
-    fn rotate(degrees: f64) -> Matrix {
+    pub(crate) fn rotate(degrees: f64) -> Matrix {
         let (sin, cos) = degrees.to_radians().sin_cos();
         Matrix { a: cos, b: sin, c: -sin, d: cos, e: 0.0, f: 0.0 }
     }
 
-    fn scale(x: f64, y: f64) -> Matrix {
+    pub(crate) fn scale(x: f64, y: f64) -> Matrix {
         Matrix { a: x, d: y, ..Matrix::IDENTITY }
     }
 
@@ -232,7 +232,7 @@ impl Pose {
 }
 
 /// The value of a track at a frame. Keys must be sorted by frame.
-fn value_at(keys: &[Key], frame: u32) -> f64 {
+pub(crate) fn value_at(keys: &[Key], frame: u32) -> f64 {
     let next = keys.partition_point(|key| key.frame <= frame);
     if next == 0 {
         return keys[0].value;
@@ -246,7 +246,7 @@ fn value_at(keys: &[Key], frame: u32) -> f64 {
 }
 
 /// The value of the last key at or before a frame (or the first key), ignoring easing. Used for swaps.
-fn held_value_at(keys: &[Key], frame: u32) -> f64 {
+pub(crate) fn held_value_at(keys: &[Key], frame: u32) -> f64 {
     let next = keys.partition_point(|key| key.frame <= frame);
     keys[next.saturating_sub(1)].value
 }
@@ -259,7 +259,7 @@ fn swap_index(value: f64, swaps: usize) -> f64 {
     value.round().clamp(0.0, (swaps - 1) as f64)
 }
 
-fn check_finite(value: f64, what: &str) -> Result<(), String> {
+pub(crate) fn check_finite(value: f64, what: &str) -> Result<(), String> {
     if value.is_finite() { Ok(()) } else { Err(format!("{what} must be a finite number")) }
 }
 
@@ -292,10 +292,10 @@ fn validate(request: &mut EvaluateRequest) -> Result<(), String> {
     for (id, part) in &rig.parts {
         check_finite(part.pivot[0], &format!("The pivot of {id}"))?;
         check_finite(part.pivot[1], &format!("The pivot of {id}"))?;
-        if let Some(parent) = &part.parent {
-            if !rig.parts.contains_key(parent) {
-                return Err(format!("{id} has an unknown parent {parent}"));
-            }
+        if let Some(parent) = &part.parent
+            && !rig.parts.contains_key(parent)
+        {
+            return Err(format!("{id} has an unknown parent {parent}"));
         }
         if part.swaps.len() > MAX_SWAPS {
             return Err(format!("{id} has more than {MAX_SWAPS} swap drawings"));

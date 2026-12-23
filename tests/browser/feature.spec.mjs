@@ -1,10 +1,13 @@
-import { test, expect, openPage } from '../support/site.mjs';
+import { test, expect, openPage, readText, WEBAPP } from '../support/site.mjs';
+import { join } from 'node:path';
 
 test.describe('app-feature', () => {
     test('shows each studio feature on the home page with a picture or clip that loads', async ({ page }) => {
         await openPage(page, '/');
         const features = page.locator('app-feature');
-        await expect(features).toHaveCount(7);
+        // Every feature in the home page's file, however many it has now.
+        const count = readText(join(WEBAPP, 'd', 'root.md')).match(/<app-feature /g).length;
+        await expect(features).toHaveCount(count);
         await expect(features.first().getByRole('heading', { name: 'Rig any drawing' })).toBeVisible();
         for (const feature of await features.all()) {
             await feature.scrollIntoViewIfNeeded();

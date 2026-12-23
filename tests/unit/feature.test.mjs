@@ -36,7 +36,10 @@ test.describe('guide', () => {
         await openPage(page, '/guide');
         await expect(page.getByRole('heading', { name: 'Getting started' })).toBeVisible();
         await expect(page.getByRole('heading', { name: 'Keyboard shortcuts' })).toBeVisible();
-        await expect(page.locator('app-feature')).toHaveCount(7);
+        // Every picture in the guide's file, however many it has now.
+        const pictures = readText(GUIDE).match(/<app-feature /g).length;
+        expect(pictures).toBeGreaterThan(0);
+        await expect(page.locator('app-feature')).toHaveCount(pictures);
     });
 
     test('the studio has a Help bubble with the same guide', async ({ page }) => {

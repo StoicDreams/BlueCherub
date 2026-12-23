@@ -18,26 +18,113 @@ async function openSample(page) {
     return animator;
 }
 
+/** Put only the sample's rig on the Rig tab, for tests that make their own keys. */
+const loadRig = rigger => rigger.evaluate(async el => {
+    const [svg, rig] = await Promise.all(['svg', 'rig.json'].map(async kind => (await fetch(`/animations/blue-cherub.${kind}`)).text()));
+    el.loadSvg(svg, 'blue-cherub.svg', JSON.parse(rig));
+});
+
 const frameOf = animator => animator.evaluate(el => el.frame);
 const scene = animator => animator.evaluate(el => el.sceneData);
 const track = (data, part, property) => data.tracks.find(tr => tr.part === part && tr.property === property);
 
 test.describe('app-cherub-studio', () => {
 
-    test('hands the rig from the Rig tab to the Animate tab', async ({ page }) => {
+    test('the sample on the Rig tab brings its animation, and both tabs keep the same parts', async ({ page }) => {
         const studio = await openStudio(page);
         const rigger = studio.locator('app-cherub-rigger');
         await rigger.getByRole('button', { name: 'Blue Cherub sample' }).click();
-        await expect(rigger.locator('.status')).toContainText('with 10 parts');
+        await expect(rigger.locator('.status')).toContainText('with 15 parts');
         await studio.getByRole('tab', { name: 'Animate' }).click();
         const animator = studio.locator('app-cherub-animator');
-        await expect(animator.locator('.status')).toContainText('Using blue-cherub with 10 parts');
-        await expect(animator.locator('.parts').getByRole('button')).toHaveCount(10);
+        await expect(animator.locator('.parts').getByRole('button')).toHaveCount(15);
+        await expect(animator.getByRole('button', { name: /^wing-back key at frame/ })).toHaveCount(8);
+        // Pressing it again leaves the keys here now alone.
+        await animator.evaluate(el => el.setValue('mouth', 'y', 3));
+        await studio.getByRole('tab', { name: 'Rig' }).click();
+        await rigger.getByRole('button', { name: 'Blue Cherub sample' }).click();
+        await studio.getByRole('tab', { name: 'Animate' }).click();
+        await expect.poll(async () => track(await scene(animator), 'mouth', 'y')?.keys[0].value).toBe(3);
         // A part removed on the Rig tab disappears from the Animate tab.
         await studio.getByRole('tab', { name: 'Rig' }).click();
-        await rigger.evaluate(el => el.removePart('legs'));
+        await rigger.evaluate(el => el.removePart('leg-front'));
         await studio.getByRole('tab', { name: 'Animate' }).click();
-        await expect(animator.locator('.parts').getByRole('button')).toHaveCount(9);
+        await expect(animator.locator('.parts').getByRole('button')).toHaveCount(14);
+    });
+
+    test('keys follow a renamed part, and come back with a part that was removed', async ({ page }) => {
+        const studio = await openStudio(page);
+        const rigger = studio.locator('app-cherub-rigger');
+        const animator = studio.locator('app-cherub-animator');
+        const rig = async change => {
+            await studio.getByRole('tab', { name: 'Rig' }).click();
+            await rigger.evaluate(change);
+            await studio.evaluate(el => el.showTab('animate'));
+        };
+        const parts = async () => (await scene(animator)).tracks.map(tr => tr.part);
+        await loadRig(rigger);
+        await expect(rigger.locator('.status')).toContainText('with 15 parts');
+        await studio.evaluate(el => el.showTab('animate'));
+        await animator.evaluate(async el => { await el.setValue('head', 'rotate', 20); el.savePose('Tilt'); await el.setValue('head', 'rotate', 30); });
+        await rig(el => { el.rename('head', 'noggin'); });
+        expect(await parts()).toEqual(['noggin']);
+        expect((await scene(animator)).library.poses.Tilt.noggin.rotate).toBe(20);
+        // Undo steps from before the rename still play.
+        await animator.evaluate(el => el.undo());
+        expect(track(await scene(animator), 'noggin', 'rotate').keys[0].value).toBe(20);
+        await expect(animator.locator('.status')).toHaveText('Undone.');
+        await rig(el => { el.undo(); });
+        expect(await parts()).toEqual(['head']);
+        await rig(el => { el.removePart('head'); });
+        expect(await parts()).toEqual([]);
+        await expect(animator.locator('.status')).toContainText('It has no head, so those keys are kept but not shown');
+        await rig(el => { el.undo(); });
+        expect(await parts()).toEqual(['head']);
+    });
+
+    test('the sample opens in both tabs, and Undo brings back the work it replaced', async ({ page }) => {
+        const studio = await openStudio(page);
+        const rigger = studio.locator('app-cherub-rigger');
+        const animator = studio.locator('app-cherub-animator');
+        await studio.getByRole('tab', { name: 'Animate' }).click();
+        await animator.getByRole('button', { name: 'Blue Cherub sample' }).click();
+        await expect(animator.locator('.status')).toHaveText('Loaded the Blue Cherub idle scene.');
+        expect(await rigger.evaluate(el => Object.keys(el.rigData.parts).length)).toBe(15);
+        await animator.evaluate(el => el.setValue('leg-front', 'rotate', 33));
+        await animator.getByRole('button', { name: 'Blue Cherub sample' }).click();
+        await expect(animator.locator('.status')).toContainText('Undo brings back the scene before it');
+        expect(track(await scene(animator), 'leg-front', 'rotate')).toBeUndefined();
+        await animator.evaluate(el => el.undo());
+        expect(track(await scene(animator), 'leg-front', 'rotate').keys[0].value).toBe(33);
+    });
+
+    test('work is still there after visiting another page or being signed out', async ({ page }) => {
+        const studio = await openStudio(page);
+        const rigger = studio.locator('app-cherub-rigger');
+        const animator = studio.locator('app-cherub-animator');
+        const warns = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+        const expectWork = async () => {
+            await expect.poll(() => animator.evaluate(el => el.sceneData.tracks)).toEqual([{ part: 'noggin', property: 'rotate', keys: [{ frame: 0, value: 20, ease: 'inOut' }] }]);
+            await expect(studio.getByRole('tab', { name: 'Animate' })).toHaveAttribute('aria-selected', 'true');
+            expect(await rigger.evaluate(el => Object.keys(el.rigData.parts))).toContain('noggin');
+        };
+        await loadRig(rigger);
+        await expect(rigger.locator('.status')).toContainText('with 15 parts');
+        await rigger.evaluate(el => { el.rename('head', 'noggin'); });
+        await studio.evaluate(el => el.showTab('animate'));
+        await animator.evaluate(el => el.setValue('noggin', 'rotate', 20));
+        await page.locator('a[href="/guide"]:visible').first().click();
+        await expect(studio).toHaveCount(0);
+        // Leaving saved it in this browser, so closing the tab now loses nothing.
+        await expect.poll(warns).toBe(false);
+        await page.locator('a[href="/studio"]:visible').first().click();
+        await expectWork();
+        await page.evaluate(() => webui.setData('session-user-role', 0));
+        await expect(studio).toHaveCount(0);
+        await page.evaluate(() => webui.setData('session-user-role', 1));
+        await expectWork();
+        await animator.evaluate(el => el.undo());
+        expect(await animator.evaluate(el => el.sceneData.tracks)).toEqual([]);
     });
 });
 
@@ -49,9 +136,9 @@ test.describe('app-cherub-animator', () => {
         await expect(animator.locator('.frame-text')).toHaveText('Frame 0 of 47 (0.00 s)');
         await animator.getByLabel('Frame', { exact: true }).fill('24');
         await expect.poll(() => frameOf(animator)).toBe(24);
-        await expect.poll(() => animator.evaluate(el => el.poses.body?.y)).toBe(-8);
+        await expect.poll(() => animator.evaluate(el => el.poses.body?.y)).toBe(4);
         await animator.locator('.parts').getByRole('button', { name: 'body' }).click();
-        await expect(animator.getByLabel('Y ◆')).toHaveValue('-8');
+        await expect(animator.getByLabel('Y ◆')).toHaveValue('4');
     });
 
     test('typing a value keys it at the current frame and moves the children too', async ({ page }) => {
@@ -63,20 +150,21 @@ test.describe('app-cherub-animator', () => {
         await animator.getByLabel('Rotate (°)').fill('30');
         await animator.getByLabel('Rotate (°)').press('Enter');
         await expect(animator.getByLabel('Rotate (°) ◆')).toHaveValue('30');
-        await expect.poll(async () => track(await scene(animator), 'arm-bow', 'rotate').keys).toEqual([{ frame: 2, value: 30, ease: 'inOut' }]);
-        await expect(animator.getByRole('button', { name: 'arm-bow key at frame 2' })).toBeVisible();
+        await expect.poll(async () => track(await scene(animator), 'arm-bow', 'rotate').keys.find(key => key.frame === 2)).toEqual({ frame: 2, value: 30, ease: 'inOut' });
+        await expect(animator.getByRole('button', { name: 'arm-bow key at frame 2', exact: true })).toBeVisible();
         // The bow is attached to the arm, so it turns with it.
         await expect.poll(() => animator.evaluate(el => el.shadowRoot.querySelector('app-cherub-player').shadowRoot.querySelector('#bow').getAttribute('transform'))).not.toBe(bowBefore);
         await animator.getByRole('button', { name: 'Undo' }).click();
-        await expect.poll(async () => track(await scene(animator), 'arm-bow', 'rotate')).toBeUndefined();
+        await expect.poll(async () => track(await scene(animator), 'arm-bow', 'rotate').keys.find(key => key.frame === 2)).toBeUndefined();
     });
 
     test('dragging a part moves it, and the rotate tool turns it around its pivot', async ({ page }) => {
         const animator = await openSample(page);
-        const head = animator.locator('app-cherub-player').locator('[id="head"] > circle');
+        const head = animator.locator('app-cherub-player').locator('[id="face"]');
         const box = await head.boundingBox();
-        const cx = box.x + box.width / 2;
-        const cy = box.y + box.height / 2;
+        // The side of his forehead, since the face covers the middle of the head.
+        const cx = box.x + box.width * 0.24;
+        const cy = box.y + box.height * 0.29;
         // The first press selects the part, and the next drags it.
         await page.mouse.click(cx, cy);
         await expect.poll(() => animator.evaluate(el => el.selectedPart)).toBe('head');
@@ -90,10 +178,10 @@ test.describe('app-cherub-animator', () => {
         await animator.getByRole('button', { name: 'Rotate', exact: true }).click();
         await expect(animator.getByRole('button', { name: 'Rotate', exact: true })).toHaveAttribute('aria-pressed', 'true');
         const before = track(await scene(animator), 'head', 'rotate').keys[0].value;
-        // Press on the moved head, below its middle, and swing sideways around the neck.
-        await page.mouse.move(cx + 30, cy + 45);
+        // Press on the same spot of the moved head, and swing sideways around the neck.
+        await page.mouse.move(cx + 30, cy + 10);
         await page.mouse.down();
-        await page.mouse.move(cx + 80, cy + 45, { steps: 5 });
+        await page.mouse.move(cx + 80, cy + 10, { steps: 5 });
         await page.mouse.up();
         await expect.poll(async () => track(await scene(animator), 'head', 'rotate').keys[0].value).not.toBe(before);
     });
@@ -116,16 +204,16 @@ test.describe('app-cherub-animator', () => {
 
     test('keyboard shortcuts step frames, key, delete, and play', async ({ page }) => {
         const animator = await openSample(page);
-        await animator.locator('.parts').getByRole('button', { name: 'legs' }).click();
+        await animator.locator('.parts').getByRole('button', { name: 'leg-front' }).click();
         await page.keyboard.press('.');
         await page.keyboard.press('.');
         await expect.poll(() => frameOf(animator)).toBe(2);
         await page.keyboard.press(',');
         await expect.poll(() => frameOf(animator)).toBe(1);
         await page.keyboard.press('k');
-        await expect(animator.getByRole('button', { name: 'legs key at frame 1' })).toBeVisible();
+        await expect(animator.getByRole('button', { name: 'leg-front key at frame 1' })).toBeVisible();
         await page.keyboard.press('Delete');
-        await expect(animator.getByRole('button', { name: 'legs key at frame 1' })).toHaveCount(0);
+        await expect(animator.getByRole('button', { name: 'leg-front key at frame 1' })).toHaveCount(0);
         // Press on an empty corner of the drawing, which keeps shortcuts in the animator.
         const stage = await animator.locator('.stage-wrap').boundingBox();
         await page.mouse.click(stage.x + 3, stage.y + 3);
@@ -211,7 +299,7 @@ test.describe('app-cherub-animator swaps and library', () => {
         await expect(animator.locator('.status')).toContainText('Saved the pose “Tilted”');
         const saved = (await scene(animator)).library.poses.Tilted;
         // The head and the parts attached to it.
-        expect(Object.keys(saved).sort()).toEqual(['eyes', 'hair-curl', 'head']);
+        expect(Object.keys(saved).sort()).toEqual(['brows', 'eyes', 'hair-curl', 'head', 'mouth']);
         expect(saved.head.rotate).toBe(15);
         await animator.getByLabel('Frame', { exact: true }).fill('30');
         await animator.getByRole('button', { name: 'Apply Tilted' }).click();
@@ -236,7 +324,7 @@ test.describe('app-cherub-animator swaps and library', () => {
         await expect(animator.getByText('On twos: shows frame 6')).toBeVisible();
         const flap = (await scene(animator)).library.actions.Flap;
         expect(flap.tracks.map(tr => tr.part)).toEqual(['wing-back']);
-        expect(flap.tracks[0].keys.map(k => [k.frame, k.value])).toEqual([[0, 0], [6, -18], [12, 0]]);
+        expect(flap.tracks[0].keys.map(k => [k.frame, k.value])).toEqual([[0, -8], [6, 8], [12, -8]]);
 
         await animator.getByLabel('Frame', { exact: true }).fill('40');
         await animator.getByLabel('Insert it this many times').fill('3');
@@ -246,6 +334,30 @@ test.describe('app-cherub-animator swaps and library', () => {
         expect(frames).toEqual(expect.arrayContaining([40, 46, 52, 58, 64, 70, 76]));
         await animator.getByRole('button', { name: 'Undo' }).click();
         await expect.poll(async () => (await scene(animator)).frameCount).toBe(48);
+    });
+
+    test('an action cut from the middle of a move plays the same as the move', async ({ page }) => {
+        const animator = await openSample(page);
+        const [original, replayed] = await animator.evaluate(async el => {
+            await el.setTiming({ frameCount: 100, holdFrames: 1 });
+            await el.setValue('leg-front', 'x', 0);
+            await el.setFrame(20);
+            await el.setValue('leg-front', 'x', 100);
+            const read = async from => {
+                const values = [];
+                for (let f = 0; f <= 10; f++) {
+                    await el.setFrame(from + f);
+                    values.push(el.poses['leg-front'].x);
+                }
+                return values;
+            };
+            const original = await read(5);
+            await el.saveAction('Middle', 5, 15);
+            await el.setFrame(50);
+            await el.insertAction('Middle');
+            return [original, await read(50)];
+        });
+        replayed.forEach((value, i) => { expect(value).toBeCloseTo(original[i], 2); });
     });
 
     test('keeps the library in the downloaded scene', async ({ page }) => {
@@ -259,7 +371,7 @@ test.describe('app-cherub-animator swaps and library', () => {
         for await (const chunk of await (await downloadPromise).createReadStream()) chunks.push(chunk);
         const saved = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         expect(Object.keys(saved.library.poses)).toEqual(['Rest']);
-        expect(Object.keys(saved.library.poses.Rest)).toHaveLength(10);
+        expect(Object.keys(saved.library.poses.Rest)).toHaveLength(15);
         expect(saved.library.poses.Rest.eyes.swap).toBe(0);
     });
 });

@@ -100,7 +100,7 @@ async function openStudio(page, height = 900) {
 async function rigSample(page, height) {
     const parts = await openStudio(page, height);
     await parts.rigger.getByRole('button', { name: 'Blue Cherub sample' }).click();
-    await expect(parts.rigger.locator('.status')).toContainText('with 10 parts');
+    await expect(parts.rigger.locator('.status')).toContainText('with 15 parts');
     return parts;
 }
 
@@ -115,6 +115,8 @@ async function animateSample(page, height) {
 
 /** Saves a picture of the whole studio, scrolled to the top, with the window grown to fit it. */
 async function shot(page, studio, name) {
+    // Every picture shows the project stored, not whichever moment of saving it was taken in.
+    await expect(studio.locator('app-cherub-project').locator('.state')).toHaveText('Saved in this browser');
     await studio.evaluate(el => {
         // The page scrolls inside the app shell's shadow DOM, so follow slots and shadow hosts up, not just parents.
         for (let node = el; node; node = node.assignedSlot || node.parentElement || (node.getRootNode?.().host)) {
@@ -131,7 +133,110 @@ async function shot(page, studio, name) {
     writeFileSync(join(STUDIO_SHOTS, `${name}.png`), await stillPicture(studio));
 }
 
+/** A sound to show on the timeline: chirps, or one twang that dies away. */
+function wav(seconds, chirps) {
+    const rate = 48000;
+    const samples = Math.round(seconds * rate);
+    const file = Buffer.alloc(44 + samples * 2);
+    file.write('RIFF', 0);
+    file.writeUInt32LE(36 + samples * 2, 4);
+    file.write('WAVEfmt ', 8);
+    file.writeUInt32LE(16, 16);
+    file.writeUInt16LE(1, 20);
+    file.writeUInt16LE(1, 22);
+    file.writeUInt32LE(rate, 24);
+    file.writeUInt32LE(rate * 2, 28);
+    file.writeUInt16LE(2, 32);
+    file.writeUInt16LE(16, 34);
+    file.write('data', 36);
+    file.writeUInt32LE(samples * 2, 40);
+    for (let i = 0; i < samples; i++) {
+        const time = i / rate;
+        const loud = chirps ? 0.7 * Math.max(0, Math.sin(time * 19)) ** 2 : Math.exp(-6 * time);
+        file.writeInt16LE(Math.round(Math.sin(time * 2 * Math.PI * (chirps ? 4000 : 220)) * loud * 30000), 44 + i * 2);
+    }
+    return file;
+}
+
+// A plain background for the Scene tab's picture.
+const PARK = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90"><rect width="160" height="90" fill="#12306b"/><circle cx="80" cy="18" r="9" fill="#fff6c8"/>
+<path d="M0 66 Q40 52 80 62 T160 58 V90 H0 Z" fill="#17513a"/><rect y="70" width="160" height="20" fill="#1f6b49"/></svg>`;
+
 test.describe('studio stills', () => {
+    test('projects: the project list, with a project ready to continue', async ({ page }) => {
+        test.slow();
+        const { studio } = await animateSample(page);
+        const project = studio.locator('app-cherub-project');
+        await expect(project.locator('.state')).toHaveText('Saved in this browser');
+        await project.getByRole('button', { name: 'Projects' }).click();
+        await expect(project.getByRole('button', { name: 'Continue Blue Cherub' })).toBeVisible();
+        await shot(page, studio, 'projects');
+    });
+
+    /** Two characters facing each other in a park, on the Scene tab. */
+    async function parkScene(page) {
+        const { studio } = await rigSample(page);
+        await studio.getByRole('tab', { name: 'Scene' }).click();
+        const stage = studio.locator('app-cherub-stage');
+        const cast = name => stage.locator('.cast').getByRole('button', { name, exact: true });
+        await stage.evaluate((el, svg) => el.addDrawing({ svg, name: 'park-at-night', kind: 'background' }), PARK);
+        await cast('Blue Cherub').click();
+        await stage.getByRole('button', { name: 'Duplicate' }).click();
+        await cast('Blue Cherub 2').click();
+        await stage.getByRole('button', { name: 'Flip' }).click();
+        for (const [name, x] of [['Blue Cherub', 480], ['Blue Cherub 2', 1440]]) {
+            await cast(name).click();
+            await stage.getByRole('spinbutton', { name: 'Size (%)' }).fill('180');
+            await stage.getByRole('spinbutton', { name: 'Size (%)' }).press('Tab');
+            await stage.getByRole('spinbutton', { name: 'Feet X' }).fill(`${x}`);
+            await stage.getByRole('spinbutton', { name: 'Feet X' }).press('Tab');
+            await expect.poll(() => stage.evaluate(el => el.sceneData.cast.map(member => member.scale))).toContain(1.8);
+        }
+        await expect.poll(() => stage.evaluate(el => el.sceneData.cast.filter(member => member.scale === 1.8).length)).toBe(2);
+        return { studio, stage };
+    }
+    /** Take the focus ring off the field that was used last. */
+    const unfocus = page => page.evaluate(() => { for (let el = document.activeElement; el; el = el.shadowRoot?.activeElement) if (!el.shadowRoot?.activeElement) { el.blur(); break; } });
+
+    test('scene-stage: two characters facing each other in front of a background', async ({ page }) => {
+        test.slow();
+        const { studio } = await parkScene(page);
+        await unfocus(page);
+        await shot(page, studio, 'scene-stage');
+    });
+
+    test('scene-cameras: a tall camera moving across the wide stage', async ({ page }) => {
+        test.slow();
+        const { studio, stage } = await parkScene(page);
+        const middle = stage.getByRole('spinbutton', { name: 'Middle X' });
+        await stage.getByLabel('Shape').selectOption('tall');
+        await stage.getByRole('button', { name: 'Add camera' }).click();
+        await expect(stage.getByRole('heading', { name: 'Camera: Tall' })).toBeVisible();
+        await stage.getByRole('button', { name: 'Start moving here' }).click();
+        for (const [frame, x] of [[0, 1440], [36, 480]]) {
+            await stage.evaluate((el, f) => el.setFrame(f), frame);
+            await middle.fill(`${x}`);
+            await middle.press('Tab');
+            await expect.poll(() => stage.evaluate(el => el.sceneData.tracks.find(track => track.camera && track.property === 'x')?.keys.map(key => key.value))).toContain(x);
+        }
+        await unfocus(page);
+        await shot(page, studio, 'scene-cameras');
+    });
+
+    test('scene-sound: two sounds on the timeline, with one selected', async ({ page }) => {
+        test.slow();
+        const { studio, stage } = await parkScene(page);
+        const sound = stage.locator('app-cherub-sound');
+        for (const [name, frame, seconds] of [['crickets.wav', 0, 2], ['bowstring.wav', 24, 0.6]]) {
+            await stage.evaluate((el, f) => el.setFrame(f), frame);
+            await sound.locator('input[type="file"]').setInputFiles({ name, mimeType: 'audio/wav', buffer: wav(seconds, seconds > 1) });
+            await expect(stage.getByRole('button', { name: new RegExp(`from frame ${frame}$`) })).toBeVisible();
+        }
+        await expect(sound.getByRole('heading', { name: 'Bowstring' })).toBeVisible();
+        await unfocus(page);
+        await shot(page, studio, 'scene-sound');
+    });
+
     test('rig-layers: the sample with a group selected in the layers', async ({ page }) => {
         test.slow();
         const { studio, layers } = await rigSample(page);
@@ -322,10 +427,11 @@ test.describe('studio clips', () => {
         const { animator } = await animateSample(page, 1300);
         const editor = await animator.elementHandle();
         await editor.evaluate(el => el.setFrame(12));
-        const head = animator.locator('app-cherub-player').locator('[id="head"] > circle');
+        const head = animator.locator('app-cherub-player').locator('[id="face"]');
         const box = await head.boundingBox();
-        const cx = box.x + box.width / 2;
-        const cy = box.y + box.height / 2;
+        // The side of his forehead, since the face covers the middle of the head.
+        const cx = box.x + box.width * 0.24;
+        const cy = box.y + box.height * 0.29;
         await page.mouse.click(cx, cy);
         await expect.poll(() => editor.evaluate(el => el.selectedPart)).toBe('head');
         const rec = await recorder(page, animator, 'animate-pose', 12);
@@ -356,8 +462,8 @@ test.describe('studio clips', () => {
         await expect(animator.getByRole('button', { name: 'Rotate', exact: true })).toHaveAttribute('aria-pressed', 'true');
         await rec.snap();
         rec.hold(3);
-        // Press on the moved head, below its middle, and swing it around the neck.
-        await drag([cx + 40, cy + 20], [cx + 100, cy + 20], 12, 'rotate');
+        // Press on the same spot of the moved head, and swing it around the neck.
+        await drag([cx + 40, cy - 15], [cx + 100, cy - 15], 12, 'rotate');
         rec.finish();
     });
 
